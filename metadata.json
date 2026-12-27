@@ -1,0 +1,6 @@
+{
+  "name": "KinoVault",
+  "description": "Modern movie streaming library, direct-to-Google-Drive video uploader, and admin management dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

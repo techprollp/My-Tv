@@ -1,0 +1,280 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  ExternalLink,
+  Pencil,
+  Play,
+  Settings2,
+  Share2,
+} from 'lucide-react';
+import type { MovieRecord } from '../types';
+import {
+  formatBytes,
+  formatDuration,
+  formatRelativeDate,
+  getAvailableQualityTiers,
+} from '../lib/format';
+import { DriveImage } from './DriveImage';
+
+interface PublicWatchViewProps {
+  movie: MovieRecord;
+  upNextMovies: MovieRecord[];
+  token: string | null;
+  canEdit: boolean;
+  onBack: () => void;
+  onSelectMovie: (movie: MovieRecord) => void;
+  onEdit?: (movie: MovieRecord) => void;
+  onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
+}
+
+export function PublicWatchView({
+  movie,
+  upNextMovies,
+  token,
+  canEdit,
+  onBack,
+  onSelectMovie,
+  onEdit,
+  onNotify,
+}: PublicWatchViewProps) {
+  const [selectedQuality, setSelectedQuality] = useState<string>('Auto');
+  const [expandedDesc, setExpandedDesc] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setSelectedQuality('Auto');
+    setExpandedDesc(false);
+    setCopied(false);
+  }, [movie.id]);
+
+  const qualityTiers = getAvailableQualityTiers(movie.maxQuality);
+  const previewUrl = `https://drive.google.com/file/d/${encodeURIComponent(
+    movie.driveFileId
+  )}/preview`;
+
+  const driveOpenUrl =
+    movie.driveWebViewLink ||
+    `https://drive.google.com/file/d/${encodeURIComponent(movie.driveFileId)}/view`;
+
+  const handleShare = async () => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}?watch=${encodeURIComponent(
+      movie.id
+    )}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      onNotify('success', 'Watch link copied to clipboard.');
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      onNotify('info', 'Copy the URL from your browser address bar to share.');
+    }
+  };
+
+  return (
+    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-5">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-2 text-sm text-[#9ea3ae] hover:text-[#f4f5f7] transition-colors mb-4 cursor-pointer"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        Back to Movies
+      </button>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        {/* Main Watch Column (YouTube style) */}
+        <div className="lg:col-span-8 space-y-4">
+          <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.08]">
+            <iframe
+              key={previewUrl}
+              src={previewUrl}
+              title={movie.title}
+              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+              allowFullScreen
+              className="w-full h-full border-0"
+            />
+          </div>
+
+          {/* Title & Action Bar */}
+          <div className="space-y-3">
+            <h1 className="font-display text-xl sm:text-2xl font-bold text-[#f4f5f7] leading-snug text-balance">
+              {movie.title}
+            </h1>
+
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-[#1b1e25] text-[#f4f5f7] font-display text-sm font-bold flex items-center justify-center shrink-0">
+                  {movie.title.charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#f4f5f7] truncate">
+                    {movie.genre} · {movie.releaseYear}
+                  </p>
+                  <p className="text-xs text-[#9ea3ae] tabular-nums">
+                    {movie.rating} · {movie.viewCount} views ·{' '}
+                    {formatRelativeDate(movie.createdAt?.toDate() ?? null)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Quality Selector reflecting full-quality upload down to 360p */}
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#1b1e25] border border-white/[0.08] text-xs text-[#f4f5f7]">
+                  <Settings2 className="w-3.5 h-3.5 text-[#9ea3ae]" />
+                  <select
+                    value={selectedQuality}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedQuality(val);
+                      if (val !== 'Auto') {
+                        onNotify(
+                          'info',
+                          `Use the gear icon inside the video player to lock ${val}. Source uploaded at ${
+                            movie.maxQuality || 'full'
+                          } quality.`
+                        );
+                      }
+                    }}
+                    aria-label="Video quality preference"
+                    className="bg-transparent text-[#f4f5f7] font-medium focus:outline-none cursor-pointer"
+                  >
+                    <option value="Auto" className="bg-[#14161b]">
+                      Auto ({qualityTiers[0]}–360p)
+                    </option>
+                    {qualityTiers.map((q) => (
+                      <option key={q} value={q} className="bg-[#14161b]">
+                        {q}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => void handleShare()}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-[#46a758]" /> : <Share2 className="w-3.5 h-3.5" />}
+                  {copied ? 'Copied' : 'Share'}
+                </button>
+
+                <a
+                  href={driveOpenUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Drive
+                </a>
+
+                {canEdit && onEdit && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(movie)}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* YouTube-style Description Box */}
+          <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-4 space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#f4f5f7] tabular-nums">
+              <span>{movie.viewCount} views</span>
+              <span aria-hidden="true">·</span>
+              <span>{movie.releaseYear}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Source: {movie.maxQuality || 'Full Quality'}
+                {movie.sourceWidth && movie.sourceHeight
+                  ? ` (${movie.sourceWidth}×${movie.sourceHeight})`
+                  : ''}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{formatBytes(movie.fileSizeBytes)}</span>
+            </div>
+
+            <p
+              className={`text-sm text-[#c7cbd3] leading-relaxed whitespace-pre-line ${
+                expandedDesc ? '' : 'line-clamp-3'
+              }`}
+            >
+              {movie.synopsis || 'Full-quality video streamed directly from Google Drive.'}
+            </p>
+
+            {movie.synopsis.length > 140 && (
+              <button
+                type="button"
+                onClick={() => setExpandedDesc((prev) => !prev)}
+                className="text-xs font-semibold text-[#f4f5f7] hover:text-[#e5484d] transition-colors cursor-pointer"
+              >
+                {expandedDesc ? 'Show less' : 'Show more'}
+              </button>
+            )}
+
+            <p className="text-xs text-[#6c727f] pt-1">
+              Adaptive playback automatically supports qualities from {qualityTiers[0]} down to
+              360p via Google Drive. Use the player gear menu to select a specific resolution.
+            </p>
+          </div>
+        </div>
+
+        {/* Right Rail: Up Next (YouTube style) */}
+        <aside className="lg:col-span-4 space-y-3">
+          <h2 className="font-display text-sm font-semibold text-[#f4f5f7]">Up Next</h2>
+          {upNextMovies.length === 0 ? (
+            <p className="text-xs text-[#6c727f]">No other published movies yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {upNextMovies.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectMovie(item)}
+                  className="w-full flex gap-3 text-left group rounded-lg hover:bg-white/[0.04] p-1.5 -mx-1.5 transition-colors cursor-pointer"
+                >
+                  <div className="relative w-40 aspect-video rounded-lg overflow-hidden bg-[#14161b] shrink-0">
+                    <DriveImage
+                      driveFileId={item.posterDriveFileId || item.driveFileId}
+                      posterUrl={item.posterUrl}
+                      alt={item.title}
+                      seed={item.driveFileId || item.title}
+                      token={token}
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
+                      <Play className="w-5 h-5 text-white fill-current opacity-0 group-hover:opacity-100 transition-opacity" />
+                    </div>
+                    {item.durationSeconds > 0 && (
+                      <span className="absolute bottom-1 right-1 bg-black/82 text-white text-[10px] font-mono tabular-nums px-1 py-0.5 rounded">
+                        {formatDuration(item.durationSeconds)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 py-0.5">
+                    <p className="font-display text-sm font-semibold text-[#f4f5f7] line-clamp-2 leading-snug group-hover:text-white">
+                      {item.title}
+                    </p>
+                    <p className="text-xs text-[#9ea3ae] mt-1 truncate">
+                      {item.genre} · {item.releaseYear}
+                    </p>
+                    <p className="text-xs text-[#6c727f] tabular-nums mt-0.5">
+                      {item.viewCount} views
+                      {item.maxQuality ? ` · ${item.maxQuality}` : ''}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

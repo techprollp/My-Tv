@@ -1,0 +1,313 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'craftsnap2026@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedEmail() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminRecord(data, docId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.uid == docId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
+        && data.role in ['admin', 'editor', 'viewer']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLibrarySettings(data) {
+      return data.keys().hasAll(['libraryName', 'defaultFolderId', 'defaultFolderName', 'autoPublish', 'allowedFormats', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['libraryName', 'defaultFolderId', 'defaultFolderName', 'autoPublish', 'allowedFormats', 'updatedBy', 'updatedAt'])
+        && data.libraryName is string && data.libraryName.size() >= 1 && data.libraryName.size() <= 80
+        && data.defaultFolderId is string && data.defaultFolderId.size() <= 128
+        && data.defaultFolderName is string && data.defaultFolderName.size() <= 160
+        && data.autoPublish is bool
+        && data.allowedFormats is list && data.allowedFormats.size() <= 12
+        && (data.allowedFormats.size() == 0 || data.allowedFormats[0] is string)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriveFolder(data) {
+      return data.keys().hasAll(['driveFolderId', 'name', 'description', 'isDefault', 'ownerId', 'videoCount', 'totalBytes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['driveFolderId', 'name', 'description', 'isDefault', 'ownerId', 'videoCount', 'totalBytes', 'lastSyncedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.driveFolderId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.description is string && data.description.size() <= 400
+        && data.isDefault is bool
+        && isValidId(data.ownerId)
+        && data.videoCount is int && data.videoCount >= 0 && data.videoCount <= 100000
+        && data.totalBytes is int && data.totalBytes >= 0
+        && (!('lastSyncedAt' in data) || data.lastSyncedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMovie(data) {
+      return data.keys().hasAll([
+          'title', 'synopsis', 'genre', 'releaseYear', 'durationSeconds',
+          'rating', 'visibility', 'featured', 'driveFileId', 'driveFolderId',
+          'driveFolderName', 'fileName', 'mimeType', 'fileSizeBytes', 'tags',
+          'viewCount', 'uploadedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'synopsis', 'genre', 'releaseYear', 'durationSeconds',
+          'rating', 'visibility', 'featured', 'driveFileId', 'driveFolderId',
+          'driveFolderName', 'driveWebViewLink', 'posterDriveFileId', 'posterUrl',
+          'fileName', 'mimeType', 'fileSizeBytes', 'sourceWidth', 'sourceHeight',
+          'maxQuality', 'isPublicShared', 'tags', 'viewCount',
+          'uploadedByUid', 'uploadedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.synopsis is string && data.synopsis.size() <= 2000
+        && data.genre in ['Action', 'Drama', 'Sci-Fi', 'Documentary', 'Thriller', 'Comedy', 'Animation', 'Horror', 'Short Film', 'Other']
+        && data.releaseYear is int && data.releaseYear >= 1888 && data.releaseYear <= 2100
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
+        && data.rating in ['G', 'PG', 'PG-13', 'R', 'NC-17', 'Unrated']
+        && data.visibility in ['published', 'draft', 'archived']
+        && data.featured is bool
+        && isValidId(data.driveFileId)
+        && data.driveFolderId is string && data.driveFolderId.size() <= 128
+        && data.driveFolderName is string && data.driveFolderName.size() <= 160
+        && (!('driveWebViewLink' in data) || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 600))
+        && (!('posterDriveFileId' in data) || (data.posterDriveFileId is string && data.posterDriveFileId.size() <= 128))
+        && (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 1200))
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 260
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.fileSizeBytes is int && data.fileSizeBytes >= 0
+        && (!('sourceWidth' in data) || (data.sourceWidth is int && data.sourceWidth >= 0 && data.sourceWidth <= 16384))
+        && (!('sourceHeight' in data) || (data.sourceHeight is int && data.sourceHeight >= 0 && data.sourceHeight <= 16384))
+        && (!('maxQuality' in data) || data.maxQuality in ['4K', '2K', '1080p', '720p', '480p', '360p', 'Original'])
+        && (!('isPublicShared' in data) || data.isPublicShared is bool)
+        && data.tags is list && data.tags.size() <= 8
+        && (data.tags.size() == 0 || data.tags[0] is string)
+        && data.viewCount is int && data.viewCount >= 0
+        && isValidId(data.uploadedByUid)
+        && (!('uploadedByEmail' in data) || (data.uploadedByEmail is string && data.uploadedByEmail.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchProgress(data, movieId) {
+      return data.keys().hasAll(['movieId', 'positionSeconds', 'durationSeconds', 'completed', 'updatedAt'])
+        && data.keys().hasOnly(['movieId', 'positionSeconds', 'durationSeconds', 'completed', 'updatedAt'])
+        && data.movieId == movieId
+        && isValidId(data.movieId)
+        && (data.positionSeconds is int || data.positionSeconds is float) && data.positionSeconds >= 0
+        && (data.durationSeconds is int || data.durationSeconds is float) && data.durationSeconds >= 0
+        && data.completed is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchlistItem(data, movieId) {
+      return data.keys().hasAll(['movieId', 'addedAt'])
+        && data.keys().hasOnly(['movieId', 'addedAt'])
+        && data.movieId == movieId
+        && isValidId(data.movieId)
+        && data.addedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Explicit Admin grants
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // User Profiles (PII protected: email restricted to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerifiedEmail()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrapAdmin() && incoming().role == 'admin') ||
+          (!isBootstrapAdmin() && incoming().role == 'viewer')
+        );
+      allow update: if isValidId(userId)
+        && isVerifiedEmail()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'role', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+
+      // User-scoped watch progress
+      match /watchProgress/{movieId} {
+        allow get: if isValidId(userId) && isValidId(movieId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(movieId)
+          && isOwner(userId)
+          && isValidWatchProgress(incoming(), movieId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(movieId)
+          && isOwner(userId)
+          && isValidWatchProgress(incoming(), movieId)
+          && incoming().movieId == existing().movieId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['positionSeconds', 'durationSeconds', 'completed', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(movieId) && isOwner(userId);
+      }
+
+      // User-scoped watchlist
+      match /watchlist/{movieId} {
+        allow get: if isValidId(userId) && isValidId(movieId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(movieId)
+          && isOwner(userId)
+          && isValidWatchlistItem(incoming(), movieId)
+          && incoming().addedAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(movieId) && isOwner(userId);
+      }
+    }
+
+    // Global Library Settings (public read for library display name only; no PII stored here)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'library' || isSignedIn());
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isValidId(settingId)
+        && isAdmin()
+        && isValidLibrarySettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && isAdmin()
+        && isValidLibrarySettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'libraryName', 'defaultFolderId', 'defaultFolderName',
+          'autoPublish', 'allowedFormats', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Google Drive Folders
+    match /folders/{folderId} {
+      allow get: if isValidId(folderId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(folderId)
+        && isVerifiedEmail()
+        && isValidDriveFolder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(folderId)
+        && isVerifiedEmail()
+        && isValidDriveFolder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().driveFolderId == existing().driveFolderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((existing().ownerId == request.auth.uid || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'isDefault', 'videoCount', 'totalBytes', 'lastSyncedAt', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(folderId) && isVerifiedEmail() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Movie Catalog (Public visitors can read ONLY published movies)
+    match /movies/{movieId} {
+      allow get: if isValidId(movieId) && (
+        existing().visibility == 'published' ||
+        (isSignedIn() && (existing().uploadedByUid == request.auth.uid || isAdmin()))
+      );
+      allow list: if resource.data.visibility == 'published' ||
+        (isSignedIn() && (resource.data.uploadedByUid == request.auth.uid || isAdmin()));
+      allow create: if isValidId(movieId)
+        && isVerifiedEmail()
+        && isValidMovie(incoming())
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().viewCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(movieId)
+        && isVerifiedEmail()
+        && isValidMovie(incoming())
+        && incoming().uploadedByUid == existing().uploadedByUid
+        && incoming().driveFileId == existing().driveFileId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((existing().uploadedByUid == request.auth.uid || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'synopsis', 'genre', 'releaseYear', 'durationSeconds',
+            'rating', 'visibility', 'featured', 'driveFolderId', 'driveFolderName',
+            'driveWebViewLink', 'posterDriveFileId', 'posterUrl', 'fileName',
+            'fileSizeBytes', 'sourceWidth', 'sourceHeight', 'maxQuality',
+            'isPublicShared', 'tags', 'updatedAt'
+          ])) ||
+          (existing().visibility == 'published' && incoming().viewCount == existing().viewCount + 1 && incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'updatedAt']))
+        );
+      allow delete: if isValidId(movieId) && isVerifiedEmail() && (existing().uploadedByUid == request.auth.uid || isAdmin());
+    }
+  }
+}

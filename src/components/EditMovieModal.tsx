@@ -1,0 +1,273 @@
+import React, { useEffect, useState } from 'react';
+import { FolderOpen, X } from 'lucide-react';
+import {
+  MOVIE_GENRES,
+  MOVIE_RATINGS,
+  MOVIE_VISIBILITIES,
+  type MovieGenre,
+  type MovieRating,
+  type MovieRecord,
+  type MovieVisibility,
+} from '../types';
+import { FolderPickerModal } from './FolderPickerModal';
+
+interface EditMovieModalProps {
+  movie: MovieRecord | null;
+  token: string;
+  saving?: boolean;
+  onSave: (
+    movie: MovieRecord,
+    updates: {
+      title: string;
+      synopsis: string;
+      genre: MovieGenre;
+      releaseYear: number;
+      rating: MovieRating;
+      visibility: MovieVisibility;
+      featured: boolean;
+      tags: string[];
+      driveFolderId: string;
+      driveFolderName: string;
+    }
+  ) => void;
+  onClose: () => void;
+  onAuthExpired: () => void;
+}
+
+export function EditMovieModal({
+  movie,
+  token,
+  saving = false,
+  onSave,
+  onClose,
+  onAuthExpired,
+}: EditMovieModalProps) {
+  const [title, setTitle] = useState('');
+  const [synopsis, setSynopsis] = useState('');
+  const [genre, setGenre] = useState<MovieGenre>('Drama');
+  const [releaseYear, setReleaseYear] = useState(new Date().getFullYear());
+  const [rating, setRating] = useState<MovieRating>('Unrated');
+  const [visibility, setVisibility] = useState<MovieVisibility>('published');
+  const [featured, setFeatured] = useState(false);
+  const [tagsInput, setTagsInput] = useState('');
+  const [folderId, setFolderId] = useState('root');
+  const [folderName, setFolderName] = useState('My Drive');
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!movie) return;
+    setTitle(movie.title);
+    setSynopsis(movie.synopsis);
+    setGenre(movie.genre);
+    setReleaseYear(movie.releaseYear);
+    setRating(movie.rating);
+    setVisibility(movie.visibility);
+    setFeatured(movie.featured);
+    setTagsInput(movie.tags.join(', '));
+    setFolderId(movie.driveFolderId || 'root');
+    setFolderName(movie.driveFolderName || 'My Drive');
+  }, [movie]);
+
+  if (!movie) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const tags = tagsInput
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 8);
+    onSave(movie, {
+      title: title.trim() || movie.title,
+      synopsis: synopsis.trim(),
+      genre,
+      releaseYear: Number(releaseYear) || new Date().getFullYear(),
+      rating,
+      visibility,
+      featured,
+      tags,
+      driveFolderId: folderId,
+      driveFolderName: folderName,
+    });
+  };
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+        role="dialog"
+        aria-modal="true"
+      >
+        <form
+          onSubmit={handleSubmit}
+          className="w-full max-w-2xl bg-[#14161b] border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        >
+          <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08]">
+            <h2 className="font-display text-lg font-semibold text-[#f4f5f7]">Edit Movie Details</h2>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="text-[#9ea3ae] hover:text-[#f4f5f7] p-1 cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+            <div>
+              <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Title</label>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={180}
+                className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Synopsis</label>
+              <textarea
+                rows={4}
+                value={synopsis}
+                onChange={(e) => setSynopsis(e.target.value)}
+                maxLength={2000}
+                className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d] resize-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="col-span-2 sm:col-span-1">
+                <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Genre</label>
+                <select
+                  value={genre}
+                  onChange={(e) => setGenre(e.target.value as MovieGenre)}
+                  className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+                >
+                  {MOVIE_GENRES.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Year</label>
+                <input
+                  type="number"
+                  min={1888}
+                  max={2100}
+                  value={releaseYear}
+                  onChange={(e) => setReleaseYear(Number(e.target.value))}
+                  className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] tabular-nums focus:outline-none focus:border-[#e5484d]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Rating</label>
+                <select
+                  value={rating}
+                  onChange={(e) => setRating(e.target.value as MovieRating)}
+                  className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+                >
+                  {MOVIE_RATINGS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Visibility</label>
+                <select
+                  value={visibility}
+                  onChange={(e) => setVisibility(e.target.value as MovieVisibility)}
+                  className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] capitalize focus:outline-none focus:border-[#e5484d]"
+                >
+                  {MOVIE_VISIBILITIES.map((v) => (
+                    <option key={v} value={v}>
+                      {v.charAt(0).toUpperCase() + v.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+                Drive Folder Location
+              </label>
+              <div className="flex items-center justify-between gap-3 bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5">
+                <span className="text-sm text-[#f4f5f7] truncate">{folderName}</span>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e5484d] hover:text-[#f2555a] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  Move Folder
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+                Tags (comma separated, up to 8)
+              </label>
+              <input
+                type="text"
+                value={tagsInput}
+                onChange={(e) => setTagsInput(e.target.value)}
+                placeholder="4k, director cut, sci-fi"
+                className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+              />
+            </div>
+
+            <label className="flex items-center gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={featured}
+                onChange={(e) => setFeatured(e.target.checked)}
+                className="w-4 h-4 accent-[#e5484d] rounded"
+              />
+              <span className="text-sm text-[#f4f5f7]">Feature this movie in the library hero banner</span>
+            </label>
+          </div>
+
+          <div className="flex items-center justify-end gap-3 px-6 py-4 bg-[#101216] border-t border-white/[0.08]">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2 text-sm font-medium text-white bg-[#e5484d] hover:bg-[#f2555a] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              {saving ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <FolderPickerModal
+        open={pickerOpen}
+        token={token}
+        title="Choose Destination Drive Folder"
+        onSelect={(folder) => {
+          setFolderId(folder.id);
+          setFolderName(folder.name);
+          setPickerOpen(false);
+        }}
+        onClose={() => setPickerOpen(false)}
+        onAuthExpired={onAuthExpired}
+      />
+    </>
+  );
+}

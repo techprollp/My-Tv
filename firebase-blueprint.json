@@ -1,0 +1,369 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit administrator privilege grant document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered user account profile with role metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "editor", "viewer"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "LibrarySettings": {
+      "title": "LibrarySettings",
+      "description": "Global cinema library and default Google Drive configuration.",
+      "type": "object",
+      "properties": {
+        "libraryName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "defaultFolderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "defaultFolderName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "autoPublish": {
+          "type": "boolean"
+        },
+        "allowedFormats": {
+          "type": "array"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["libraryName", "defaultFolderId", "defaultFolderName", "autoPublish", "allowedFormats", "updatedBy", "updatedAt"]
+    },
+    "DriveFolder": {
+      "title": "DriveFolder",
+      "description": "Registered Google Drive folder linked to the movie library.",
+      "type": "object",
+      "properties": {
+        "driveFolderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoCount": {
+          "type": "integer"
+        },
+        "totalBytes": {
+          "type": "integer"
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["driveFolderId", "name", "description", "isDefault", "ownerId", "videoCount", "totalBytes", "createdAt", "updatedAt"]
+    },
+    "Movie": {
+      "title": "Movie",
+      "description": "Movie or video record backed by a file stored in Google Drive.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "synopsis": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "genre": {
+          "type": "string",
+          "enum": ["Action", "Drama", "Sci-Fi", "Documentary", "Thriller", "Comedy", "Animation", "Horror", "Short Film", "Other"]
+        },
+        "releaseYear": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "rating": {
+          "type": "string",
+          "enum": ["G", "PG", "PG-13", "R", "NC-17", "Unrated"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["published", "draft", "archived"]
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "driveFileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "driveFolderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "driveFolderName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "posterDriveFileId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "posterUrl": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 260
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fileSizeBytes": {
+          "type": "integer"
+        },
+        "sourceWidth": {
+          "type": "integer"
+        },
+        "sourceHeight": {
+          "type": "integer"
+        },
+        "maxQuality": {
+          "type": "string",
+          "enum": ["4K", "2K", "1080p", "720p", "480p", "360p", "Original"]
+        },
+        "isPublicShared": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array"
+        },
+        "viewCount": {
+          "type": "integer"
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "synopsis",
+        "genre",
+        "releaseYear",
+        "durationSeconds",
+        "rating",
+        "visibility",
+        "featured",
+        "driveFileId",
+        "driveFolderId",
+        "driveFolderName",
+        "fileName",
+        "mimeType",
+        "fileSizeBytes",
+        "tags",
+        "viewCount",
+        "uploadedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchProgress": {
+      "title": "WatchProgress",
+      "description": "User-scoped playback resume position for a movie.",
+      "type": "object",
+      "properties": {
+        "movieId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "positionSeconds": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["movieId", "positionSeconds", "durationSeconds", "completed", "updatedAt"]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "User-scoped saved watchlist reference to a movie.",
+      "type": "object",
+      "properties": {
+        "movieId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["movieId", "addedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "AdminRecord" },
+      "description": "Explicit administrator privilege grants keyed by Auth UID."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Registered member profile and role directory (PII restricted to owner or admin)."
+    },
+    "/users/{userId}/watchProgress/{movieId}": {
+      "schema": { "$ref": "WatchProgress" },
+      "description": "Private playback progress positions scoped to the owning user."
+    },
+    "/users/{userId}/watchlist/{movieId}": {
+      "schema": { "$ref": "WatchlistItem" },
+      "description": "Private saved watchlist entries scoped to the owning user."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "LibrarySettings" },
+      "description": "Global library configuration managed by admins."
+    },
+    "/folders/{folderId}": {
+      "schema": { "$ref": "DriveFolder" },
+      "description": "Linked Google Drive folders storing movie files."
+    },
+    "/movies/{movieId}": {
+      "schema": { "$ref": "Movie" },
+      "description": "Movie catalog records linked to Google Drive video files."
+    }
+  }
+}
