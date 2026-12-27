@@ -1,0 +1,21 @@
+{
+  "name": "My TV Drive",
+  "short_name": "My TV Drive",
+  "description": "Stream published movies and videos directly from Google Drive in full adaptive quality.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0d10",
+  "theme_color": "#0c0d10",
+  "icons": [
+    {
+      "src": "/src/assets/images/my_tv_drive_icon_1798341411395.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

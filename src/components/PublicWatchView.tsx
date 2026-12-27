@@ -7,6 +7,7 @@ import {
   Play,
   Settings2,
   Share2,
+  Star,
 } from 'lucide-react';
 import type { MovieRecord } from '../types';
 import {
@@ -22,6 +23,8 @@ interface PublicWatchViewProps {
   upNextMovies: MovieRecord[];
   token: string | null;
   canEdit: boolean;
+  isStarred: boolean;
+  onToggleStar: (movie: MovieRecord) => void;
   onBack: () => void;
   onSelectMovie: (movie: MovieRecord) => void;
   onEdit?: (movie: MovieRecord) => void;
@@ -33,6 +36,8 @@ export function PublicWatchView({
   upNextMovies,
   token,
   canEdit,
+  isStarred,
+  onToggleStar,
   onBack,
   onSelectMovie,
   onEdit,
@@ -72,7 +77,7 @@ export function PublicWatchView({
   };
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-5">
+    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 pt-5 pb-24">
       <button
         type="button"
         onClick={onBack}
@@ -149,6 +154,24 @@ export function PublicWatchView({
                     ))}
                   </select>
                 </label>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleStar(movie)}
+                  aria-pressed={isStarred}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer border ${
+                    isStarred
+                      ? 'bg-[#e5484d]/15 border-[#e5484d]/40 text-[#ffd5d6]'
+                      : 'bg-[#1b1e25] hover:bg-[#272b35] border-transparent text-[#f4f5f7]'
+                  }`}
+                >
+                  <Star
+                    className={`w-3.5 h-3.5 ${
+                      isStarred ? 'fill-[#e5484d] text-[#e5484d]' : ''
+                    }`}
+                  />
+                  {isStarred ? 'Starred' : 'Star'}
+                </button>
 
                 <button
                   type="button"

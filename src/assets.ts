@@ -1,4 +1,6 @@
 export const CINEMA_ASSETS = {
+  appIcon: '/src/assets/images/my_tv_drive_icon_1798341411395.jpg',
+  homeAmbientBg: '/src/assets/images/my_tv_drive_bg_1798341412005.jpg',
   connectHero: '/src/assets/images/cinema_connect_hero_1798339930590.jpg',
   emptyLibrary: '/src/assets/images/cinema_empty_library_1798339931809.jpg',
   uploadBanner: '/src/assets/images/cinema_upload_banner_1798339931890.jpg',

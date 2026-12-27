@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, LogOut, Menu, User as UserIcon, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { AppView } from '../types';
+import { CINEMA_ASSETS } from '../assets';
 
 interface TopNavProps {
   libraryName: string;
@@ -46,13 +47,19 @@ export function TopNav({
   return (
     <header className="sticky top-0 z-40 h-16 bg-[#0c0d10]/92 backdrop-blur-md border-b border-white/[0.08]">
       <div className="max-w-[1400px] h-full mx-auto px-6 md:px-10 flex items-center justify-between gap-8">
-        {/* Zone 1: Single-element brand wordmark */}
+        {/* Zone 1: Brand icon + wordmark */}
         <button
           type="button"
           onClick={() => onNavigate('library')}
-          className="font-display text-lg font-bold tracking-tight text-[#f4f5f7] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-[#f4f5f7] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          {libraryName || 'KinoVault'}
+          <img
+            src={CINEMA_ASSETS.appIcon}
+            alt={libraryName || 'My TV Drive'}
+            referrerPolicy="no-referrer"
+            className="w-7 h-7 rounded-lg object-cover border border-white/10 shrink-0"
+          />
+          <span>{libraryName || 'My TV Drive'}</span>
         </button>
 
         {/* Zone 2: 4 clean single-line navigation links */}

@@ -188,7 +188,7 @@ export function UploadStudioView({
       const uploadedVideo = await uploadFileResumable(token, selectedFile, {
         name: selectedFile.name,
         folderId: targetFolder.id,
-        description: synopsis.trim() || `${title.trim()} — uploaded via KinoVault`,
+        description: synopsis.trim() || `${title.trim()} — uploaded via My TV Drive`,
         signal: controller.signal,
         onProgress: (info) => setProgress(info),
       });

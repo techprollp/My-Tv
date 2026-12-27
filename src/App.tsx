@@ -38,10 +38,13 @@ import {
   type MovieVisibility,
   type ToastMessage,
 } from './types';
+import { CINEMA_ASSETS } from './assets';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PublicHeader } from './components/PublicHeader';
-import { PublicYouTubeHome } from './components/PublicYouTubeHome';
+import { PublicYouTubeHome, type PublicPageMode } from './components/PublicYouTubeHome';
 import { PublicWatchView } from './components/PublicWatchView';
+import { BottomNavBar, type BottomNavItem } from './components/BottomNavBar';
+import { MoreMenuSheet } from './components/MoreMenuSheet';
 import { AdminAuthGate } from './components/AdminAuthGate';
 import { TopNav } from './components/TopNav';
 import { UploadStudioView } from './components/UploadStudioView';
@@ -50,12 +53,27 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { EditMovieModal } from './components/EditMovieModal';
 
 const DEFAULT_ADMIN_EMAIL_KEY = 'kinovault_default_gmail';
+const STARRED_MOVIES_KEY = 'my_tv_drive_starred';
+
+function loadStarredIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(STARRED_MOVIES_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((id): id is string => typeof id === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
 
 function CinemaApp() {
   // Public catalog state (always loads without sign-in; published movies ONLY)
   const [publicMovies, setPublicMovies] = useState<MovieRecord[]>([]);
   const [loadingPublic, setLoadingPublic] = useState(true);
   const [publicSearch, setPublicSearch] = useState('');
+  const [publicMode, setPublicMode] = useState<PublicPageMode>('home');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [starredIds, setStarredIds] = useState<Set<string>>(() => loadStarredIds());
 
   // Admin Google auth state (only requested when clicking Admin)
   const [user, setUser] = useState<User | null>(null);
@@ -175,12 +193,16 @@ function CinemaApp() {
             await upsertLinkedFolder(signedInUser.uid, {
               driveFolderId: dedicated.id,
               name: dedicated.name,
-              description: 'Dedicated movie and video archive folder created automatically by KinoVault.',
+              description: 'Dedicated movie and video archive folder created automatically by My TV Drive.',
               isDefault: true,
             });
+            const resolvedLibName =
+              !currentSettings?.libraryName || currentSettings.libraryName === 'KinoVault'
+                ? 'My TV Drive'
+                : currentSettings.libraryName;
             if (adminFlag) {
               await saveLibrarySettings(signedInUser.uid, {
-                libraryName: currentSettings?.libraryName || 'KinoVault',
+                libraryName: resolvedLibName,
                 defaultFolderId: dedicated.id,
                 defaultFolderName: dedicated.name,
                 autoPublish: currentSettings?.autoPublish ?? true,
@@ -188,7 +210,7 @@ function CinemaApp() {
               });
             }
             currentSettings = {
-              libraryName: currentSettings?.libraryName || 'KinoVault',
+              libraryName: resolvedLibName,
               defaultFolderId: dedicated.id,
               defaultFolderName: dedicated.name,
               autoPublish: currentSettings?.autoPublish ?? true,
@@ -297,7 +319,53 @@ function CinemaApp() {
 
   const handleGoHome = () => {
     setActiveView('library');
+    setPublicMode('home');
     setActiveMovieId(null);
+    setMoreOpen(false);
+    window.history.replaceState({}, '', window.location.pathname);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleToggleStar = useCallback(
+    (movie: MovieRecord) => {
+      setStarredIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(movie.id)) {
+          next.delete(movie.id);
+          notify('info', `Removed "${movie.title}" from Starred.`);
+        } else {
+          next.add(movie.id);
+          notify('success', `Saved "${movie.title}" to Starred.`);
+        }
+        try {
+          localStorage.setItem(STARRED_MOVIES_KEY, JSON.stringify(Array.from(next)));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    },
+    [notify]
+  );
+
+  const handleShareApp = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      notify('success', 'My TV Drive link copied to clipboard.');
+    } catch {
+      notify('info', 'Copy the URL from your browser address bar to share.');
+    }
+  }, [notify]);
+
+  const handleBottomNavSelect = (tab: BottomNavItem) => {
+    if (tab === 'more') {
+      setMoreOpen(true);
+      return;
+    }
+    setMoreOpen(false);
+    setActiveView('library');
+    setActiveMovieId(null);
+    setPublicMode(tab);
     window.history.replaceState({}, '', window.location.pathname);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -369,7 +437,10 @@ function CinemaApp() {
     }
   };
 
-  const libraryName = settings?.libraryName || 'KinoVault';
+  const libraryName =
+    !settings?.libraryName || settings.libraryName === 'KinoVault'
+      ? 'My TV Drive'
+      : settings.libraryName;
 
   // Gate ONLY Admin / Upload / Folders views behind Google Sign-In
   const isProtectedView =
@@ -484,21 +555,35 @@ function CinemaApp() {
     ? publicMovies.filter((m) => m.id !== activePublicMovie.id && m.visibility === 'published')
     : [];
 
+  const starredCount = publicMovies.filter((m) => starredIds.has(m.id)).length;
+  const activeBottomTab: BottomNavItem = moreOpen
+    ? 'more'
+    : activeView === 'watch'
+    ? 'home'
+    : publicMode;
+
   return (
-    <div className="min-h-screen bg-[#0c0d10] text-[#f4f5f7] flex flex-col">
+    <div className="relative min-h-screen bg-[#0c0d10] text-[#f4f5f7] flex flex-col">
+      {/* Ambient cinema background layer */}
+      <div className="fixed inset-0 -z-10 pointer-events-none overflow-hidden" aria-hidden="true">
+        <img
+          src={CINEMA_ASSETS.homeAmbientBg}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover opacity-55 scale-[1.02]"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#0c0d10]/60 via-[#0c0d10]/82 to-[#0c0d10]/96" />
+      </div>
+
       <PublicHeader
         libraryName={libraryName}
         searchQuery={publicSearch}
         onSearchChange={(q) => {
           setPublicSearch(q);
           if (activeView === 'watch') setActiveView('library');
+          if (q.trim() && publicMode === 'starred') setPublicMode('search');
         }}
         onGoHome={handleGoHome}
-        onOpenAdmin={() => {
-          setActiveView('admin');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        isAdminSignedIn={isAdminSignedIn}
       />
 
       <main className="flex-1">
@@ -510,6 +595,8 @@ function CinemaApp() {
             canEdit={
               Boolean(user && (isAdmin || activePublicMovie.uploadedByUid === user.uid))
             }
+            isStarred={starredIds.has(activePublicMovie.id)}
+            onToggleStar={handleToggleStar}
             onBack={handleGoHome}
             onSelectMovie={handleSelectPublicMovie}
             onEdit={(m) => setEditingMovie(m)}
@@ -517,15 +604,54 @@ function CinemaApp() {
           />
         ) : (
           <PublicYouTubeHome
+            mode={publicMode}
+            libraryName={libraryName}
             movies={publicMovies}
             loading={loadingPublic}
             searchQuery={publicSearch}
+            onSearchChange={setPublicSearch}
+            starredIds={starredIds}
+            onToggleStar={handleToggleStar}
             token={token}
             onSelectMovie={handleSelectPublicMovie}
-            onOpenAdmin={() => setActiveView('admin')}
+            onRefresh={() => void loadPublicCatalog()}
           />
         )}
       </main>
+
+      <BottomNavBar
+        activeTab={activeBottomTab}
+        starredCount={starredCount}
+        onSelect={handleBottomNavSelect}
+      />
+
+      <MoreMenuSheet
+        open={moreOpen}
+        libraryName={libraryName}
+        isAdminSignedIn={isAdminSignedIn}
+        adminEmail={user?.email || defaultEmail}
+        starredCount={starredCount}
+        onClose={() => setMoreOpen(false)}
+        onOpenAdmin={() => {
+          setActiveView('admin');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenUpload={() => {
+          setActiveView('upload');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenFolders={() => {
+          setActiveView('folders');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenStarred={() => {
+          setActiveView('library');
+          setActiveMovieId(null);
+          setPublicMode('starred');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onShareApp={() => void handleShareApp()}
+      />
 
       {token && (
         <EditMovieModal
@@ -538,21 +664,31 @@ function CinemaApp() {
         />
       )}
 
-      <ToastStack toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
+      <ToastStack
+        toasts={toasts}
+        bottomOffset
+        onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))}
+      />
     </div>
   );
 }
 
 function ToastStack({
   toasts,
+  bottomOffset = false,
   onDismiss,
 }: {
   toasts: ToastMessage[];
+  bottomOffset?: boolean;
   onDismiss: (id: string) => void;
 }) {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0">
+    <div
+      className={`fixed ${
+        bottomOffset ? 'bottom-20' : 'bottom-5'
+      } right-5 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0`}
+    >
       {toasts.map((toast) => (
         <div
           key={toast.id}

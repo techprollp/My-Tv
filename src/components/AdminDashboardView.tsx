@@ -102,7 +102,11 @@ export function AdminDashboardView({
   const [deleting, setDeleting] = useState(false);
 
   // Settings form state
-  const [libName, setLibName] = useState(settings?.libraryName || 'KinoVault');
+  const [libName, setLibName] = useState(
+    !settings?.libraryName || settings.libraryName === 'KinoVault'
+      ? 'My TV Drive'
+      : settings.libraryName
+  );
   const [defFolderId, setDefFolderId] = useState(settings?.defaultFolderId || 'root');
   const [defFolderName, setDefFolderName] = useState(settings?.defaultFolderName || 'My Drive');
   const [autoPublish, setAutoPublish] = useState(settings?.autoPublish ?? true);
@@ -113,7 +117,11 @@ export function AdminDashboardView({
   const [settingsPickerOpen, setSettingsPickerOpen] = useState(false);
 
   useEffect(() => {
-    setLibName(settings?.libraryName || 'KinoVault');
+    setLibName(
+      !settings?.libraryName || settings.libraryName === 'KinoVault'
+        ? 'My TV Drive'
+        : settings.libraryName
+    );
     setDefFolderId(settings?.defaultFolderId || 'root');
     setDefFolderName(settings?.defaultFolderName || 'My Drive');
     setAutoPublish(settings?.autoPublish ?? true);
@@ -302,7 +310,7 @@ export function AdminDashboardView({
         .map((f) => f.trim().toLowerCase().replace(/^\./, ''))
         .filter(Boolean);
       await saveLibrarySettings(user.uid, {
-        libraryName: libName.trim() || 'KinoVault',
+        libraryName: libName.trim() || 'My TV Drive',
         defaultFolderId: defFolderId,
         defaultFolderName: defFolderName,
         autoPublish,
@@ -739,7 +747,10 @@ export function AdminDashboardView({
               isAdmin
                 ? async (folder) => {
                     await saveLibrarySettings(user.uid, {
-                      libraryName: settings?.libraryName || 'KinoVault',
+                      libraryName:
+                        !settings?.libraryName || settings.libraryName === 'KinoVault'
+                          ? 'My TV Drive'
+                          : settings.libraryName,
                       defaultFolderId: folder.id,
                       defaultFolderName: folder.name,
                       autoPublish: settings?.autoPublish ?? true,

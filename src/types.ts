@@ -29,7 +29,7 @@ export type UserRole = (typeof USER_ROLES)[number];
 export const VIDEO_QUALITY_TIERS = ['4K', '2K', '1080p', '720p', '480p', '360p', 'Original'] as const;
 export type VideoQualityTier = (typeof VIDEO_QUALITY_TIERS)[number];
 
-export const DEFAULT_LIBRARY_FOLDER_NAME = 'KinoVault Movies';
+export const DEFAULT_LIBRARY_FOLDER_NAME = 'My TV Drive Movies';
 export const DEFAULT_ALLOWED_FORMATS = ['mp4', 'mov', 'webm', 'mkv', 'm4v'];
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;

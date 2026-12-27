@@ -101,7 +101,7 @@ export async function saveLibrarySettings(
   const path = 'settings/library';
   const ref = doc(db, 'settings', 'library');
   const payload = {
-    libraryName: settings.libraryName.trim().slice(0, 80) || 'KinoVault',
+    libraryName: settings.libraryName.trim().slice(0, 80) || 'My TV Drive',
     defaultFolderId: settings.defaultFolderId.trim().slice(0, 128),
     defaultFolderName: settings.defaultFolderName.trim().slice(0, 160),
     autoPublish: Boolean(settings.autoPublish),

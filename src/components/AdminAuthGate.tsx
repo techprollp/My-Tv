@@ -1,4 +1,5 @@
-import { ArrowLeft, FolderCheck, Shield } from 'lucide-react';
+import { ArrowLeft, FolderCheck } from 'lucide-react';
+import { CINEMA_ASSETS } from '../assets';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface AdminAuthGateProps {
@@ -17,29 +18,52 @@ export function AdminAuthGate({
   onBackPublic,
 }: AdminAuthGateProps) {
   return (
-    <div className="min-h-screen bg-[#0c0d10] text-[#f4f5f7] flex flex-col">
-      <header className="h-16 px-6 flex items-center justify-between border-b border-white/[0.08]">
+    <div className="min-h-screen bg-[#0c0d10] text-[#f4f5f7] relative flex flex-col">
+      <div className="fixed inset-0 pointer-events-none">
+        <img
+          src={CINEMA_ASSETS.homeAmbientBg}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover opacity-55"
+        />
+        <div className="absolute inset-0 bg-[#0c0d10]/60" />
+      </div>
+
+      <header className="relative z-10 h-16 px-6 flex items-center justify-between border-b border-white/[0.08] backdrop-blur-md">
         <button
           type="button"
           onClick={onBackPublic}
           className="inline-flex items-center gap-2 text-sm text-[#9ea3ae] hover:text-[#f4f5f7] transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to Public Page
+          Back to Home
         </button>
-        <span className="font-display text-lg font-bold tracking-tight text-[#f4f5f7]">
-          KinoVault
-        </span>
+        <div className="flex items-center gap-2">
+          <img
+            src={CINEMA_ASSETS.appIcon}
+            alt="My TV Drive"
+            referrerPolicy="no-referrer"
+            className="w-7 h-7 rounded-lg object-cover border border-white/10"
+          />
+          <span className="font-display text-base font-bold tracking-tight text-[#f4f5f7]">
+            My TV Drive
+          </span>
+        </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-[#14161b] border border-white/[0.1] rounded-2xl p-8 space-y-6">
-          <div className="space-y-2">
-            <Shield className="w-8 h-8 text-[#e5484d]" />
+      <main className="relative z-10 flex-1 flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-[#14161b]/95 backdrop-blur-xl border border-white/[0.1] rounded-2xl p-8 space-y-6 shadow-2xl">
+          <div className="space-y-3 text-center">
+            <img
+              src={CINEMA_ASSETS.appIcon}
+              alt="My TV Drive"
+              referrerPolicy="no-referrer"
+              className="w-14 h-14 rounded-2xl object-cover mx-auto border border-white/10 shadow-lg"
+            />
             <h1 className="font-display text-2xl font-bold text-[#f4f5f7]">Admin Sign-In</h1>
             <p className="text-sm text-[#9ea3ae] leading-relaxed">
-              Sign in with your Google account to manage movies, upload full-quality videos to your
-              dedicated Drive folder, and publish titles to the public page.
+              Connect your Google account to manage movies, upload full-quality videos to Drive, and
+              publish titles to My TV Drive.
             </p>
           </div>
 
@@ -77,8 +101,7 @@ export function AdminAuthGate({
           )}
 
           <p className="text-[11px] text-[#6c727f] leading-relaxed text-center">
-            Public viewers never need to sign in. Only the Admin Console connects to Google Drive
-            with your permission.
+            Public viewers never need to sign in. Admin tools are accessed inside More → Admin.
           </p>
         </div>
       </main>
