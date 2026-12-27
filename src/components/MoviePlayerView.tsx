@@ -295,9 +295,9 @@ export function MoviePlayerView({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 text-sm text-[#9ea3ae] hover:text-[#f4f5f7] transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2.5 min-h-[44px] px-4 py-2.5 rounded-lg bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-base font-medium text-[#f4f5f7] transition-colors cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-5 h-5" />
           Back to Library
         </button>
 
