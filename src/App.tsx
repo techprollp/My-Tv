@@ -398,6 +398,7 @@ function CinemaApp() {
       driveFolderName: string;
       driveWebViewLink?: string;
       posterUrl?: string;
+      mimeType?: string;
     }
   ) => {
     if (!token) return;

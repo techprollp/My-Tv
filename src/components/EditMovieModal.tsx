@@ -10,7 +10,13 @@ import {
   type MovieVisibility,
 } from '../types';
 import { FolderPickerModal } from './FolderPickerModal';
-import { isExternalLinkMovie, isValidSafePosterUrl, parseWatchUrl } from '../lib/watchLink';
+import {
+  isExternalLinkMovie,
+  isValidSafePosterUrl,
+  parseWatchUrl,
+  sanitizeRawWatchInput,
+  type PlayModeOverride,
+} from '../lib/watchLink';
 
 interface EditMovieModalProps {
   movie: MovieRecord | null;
@@ -31,6 +37,7 @@ interface EditMovieModalProps {
       driveFolderName: string;
       driveWebViewLink?: string;
       posterUrl?: string;
+      mimeType?: string;
     }
   ) => void;
   onClose: () => void;
@@ -57,6 +64,7 @@ export function EditMovieModal({
   const [folderName, setFolderName] = useState('My Drive');
   const [watchUrl, setWatchUrl] = useState('');
   const [posterUrl, setPosterUrl] = useState('');
+  const [playerMode, setPlayerMode] = useState<PlayModeOverride>('auto');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -76,6 +84,20 @@ export function EditMovieModal({
     setFolderName(movie.driveFolderName || 'My Drive');
     setWatchUrl(movie.driveWebViewLink || '');
     setPosterUrl(movie.posterUrl || '');
+    if (movie.mimeType === 'video/redirect') {
+      setPlayerMode('redirect');
+    } else if (movie.mimeType === 'video/external-link') {
+      setPlayerMode('embed');
+    } else if (
+      movie.mimeType?.startsWith('video/') &&
+      movie.mimeType !== 'video/google-drive' &&
+      movie.mimeType !== 'video/youtube' &&
+      movie.mimeType !== 'video/vimeo'
+    ) {
+      setPlayerMode('direct');
+    } else {
+      setPlayerMode('auto');
+    }
     setUrlError(null);
   }, [movie]);
 
@@ -86,6 +108,7 @@ export function EditMovieModal({
     setUrlError(null);
 
     let validatedWatchLink: string | undefined;
+    let nextMimeType: string | undefined;
     if (isOnlineLink && watchUrl.trim()) {
       const check = parseWatchUrl(watchUrl);
       if (!check.valid || !check.originalUrl) {
@@ -93,6 +116,21 @@ export function EditMovieModal({
         return;
       }
       validatedWatchLink = check.originalUrl;
+      if (playerMode === 'redirect') nextMimeType = 'video/redirect';
+      else if (playerMode === 'embed') nextMimeType = 'video/external-link';
+      else if (playerMode === 'direct') {
+        nextMimeType =
+          check.mimeType &&
+          check.mimeType.startsWith('video/') &&
+          check.mimeType !== 'video/external-link' &&
+          check.mimeType !== 'video/google-drive' &&
+          check.mimeType !== 'video/youtube' &&
+          check.mimeType !== 'video/vimeo'
+            ? check.mimeType
+            : 'video/mp4';
+      } else {
+        nextMimeType = check.mimeType || 'video/external-link';
+      }
     }
 
     if (posterUrl.trim() && !isValidSafePosterUrl(posterUrl)) {
@@ -118,6 +156,7 @@ export function EditMovieModal({
       driveFolderName: folderName,
       ...(validatedWatchLink !== undefined ? { driveWebViewLink: validatedWatchLink } : {}),
       ...(posterUrl.trim() ? { posterUrl: posterUrl.trim() } : {}),
+      ...(nextMimeType !== undefined ? { mimeType: nextMimeType } : {}),
     });
   };
 
@@ -236,10 +275,9 @@ export function EditMovieModal({
                     <input
                       type="text"
                       inputMode="url"
-                      maxLength={600}
                       value={watchUrl}
                       onChange={(e) => {
-                        setWatchUrl(e.target.value);
+                        setWatchUrl(sanitizeRawWatchInput(e.target.value));
                         setUrlError(null);
                       }}
                       placeholder="https://... or <iframe> embed code"
@@ -249,11 +287,25 @@ export function EditMovieModal({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+                    Player Mode
+                  </label>
+                  <select
+                    value={playerMode}
+                    onChange={(e) => setPlayerMode(e.target.value as PlayModeOverride)}
+                    className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="direct">Direct Video Player (Chrome-style)</option>
+                    <option value="embed">Embed Web Player (iframe)</option>
+                    <option value="redirect">Redirect to Original Page &amp; Player</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
                     Poster Thumbnail URL (optional)
                   </label>
                   <input
                     type="url"
-                    maxLength={1200}
                     value={posterUrl}
                     onChange={(e) => {
                       setPosterUrl(e.target.value);

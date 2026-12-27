@@ -1,7 +1,7 @@
 import type { MovieRecord } from '../types';
 
-export type WatchLinkKind = 'drive' | 'youtube' | 'vimeo' | 'direct' | 'embed';
-export type PlayModeOverride = 'auto' | 'direct' | 'embed';
+export type WatchLinkKind = 'drive' | 'youtube' | 'vimeo' | 'direct' | 'embed' | 'redirect';
+export type PlayModeOverride = 'auto' | 'direct' | 'embed' | 'redirect';
 
 export const DIRECT_MIME_OPTIONS = [
   { value: 'video/mp4', label: 'MP4 (video/mp4)' },
@@ -38,6 +38,7 @@ export function isExternalLinkMovie(
   return (
     isExternalLinkId(movie.driveFileId) ||
     movie.mimeType === 'video/external-link' ||
+    movie.mimeType === 'video/redirect' ||
     movie.mimeType === 'video/youtube' ||
     movie.mimeType === 'video/vimeo' ||
     movie.mimeType === 'video/google-drive' ||
@@ -55,12 +56,12 @@ export function generateExternalMovieFileId(): string {
 }
 
 export function sanitizeRawWatchInput(rawInput: string): string {
-  const trimmed = rawInput.trim();
-  const iframeMatch = trimmed.match(IFRAME_SRC_RE);
+  const collapsed = rawInput.replace(/[\r\n]+/g, '').trim();
+  const iframeMatch = collapsed.match(IFRAME_SRC_RE);
   if (iframeMatch && iframeMatch[1]) {
     return iframeMatch[1].replace(/&amp;/g, '&').trim();
   }
-  return trimmed;
+  return collapsed;
 }
 
 export function inferMimeFromUrl(url: URL): string | null {
@@ -180,8 +181,8 @@ export function parseWatchUrl(rawInput: string): ParsedWatchLink {
     return { valid: false, error: 'Paste an online video or movie watching link.' };
   }
 
-  if (cleaned.length > 600) {
-    return { valid: false, error: 'URL must be 600 characters or fewer.' };
+  if (cleaned.length > 50000) {
+    return { valid: false, error: 'URL exceeds the maximum safe storage length (50,000 characters).' };
   }
 
   let parsed: URL;
@@ -278,9 +279,9 @@ export function parseWatchUrl(rawInput: string): ParsedWatchLink {
 }
 
 export function isValidSafePosterUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
+  const trimmed = rawUrl.replace(/[\r\n]+/g, '').trim();
   if (!trimmed) return true;
-  if (trimmed.length > 1200) return false;
+  if (trimmed.length > 10000) return false;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -299,8 +300,20 @@ export function resolveMoviePlayback(movie: MovieRecord): {
   if (movie.driveWebViewLink && isExternalLinkMovie(movie)) {
     const parsed = parseWatchUrl(movie.driveWebViewLink);
     if (parsed.valid && parsed.kind && parsed.embedUrl && parsed.originalUrl && parsed.label) {
-      // Honor explicit Direct Video MIME type saved from the Admin Panel
       const savedMime = (movie.mimeType || '').toLowerCase();
+
+      // Explicit Redirect-to-Original-Page mode
+      if (savedMime === 'video/redirect') {
+        return {
+          kind: 'redirect',
+          playerUrl: parsed.embedUrl,
+          originalUrl: parsed.originalUrl,
+          label: parsed.label,
+          mimeType: savedMime,
+        };
+      }
+
+      // Honor explicit Direct Video MIME type saved from the Admin Panel
       const savedAsDirect =
         savedMime.startsWith('video/') &&
         savedMime !== 'video/external-link' &&

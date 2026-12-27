@@ -207,7 +207,7 @@
         },
         "driveWebViewLink": {
           "type": "string",
-          "maxLength": 600
+          "maxLength": 50000
         },
         "posterDriveFileId": {
           "type": "string",
@@ -215,7 +215,7 @@
         },
         "posterUrl": {
           "type": "string",
-          "maxLength": 1200
+          "maxLength": 10000
         },
         "fileName": {
           "type": "string",

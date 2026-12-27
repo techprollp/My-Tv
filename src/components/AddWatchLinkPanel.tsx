@@ -71,12 +71,14 @@ export function AddWatchLinkPanel({
 
   const effectiveKind = useMemo(() => {
     if (!parsed?.valid || !parsed.kind) return null;
+    if (playMode === 'redirect') return 'redirect';
     if (playMode === 'direct') return 'direct';
     if (playMode === 'embed') return parsed.kind === 'drive' || parsed.kind === 'youtube' || parsed.kind === 'vimeo' ? parsed.kind : 'embed';
     return parsed.kind;
   }, [parsed, playMode]);
 
   const effectiveMime = useMemo(() => {
+    if (effectiveKind === 'redirect') return 'video/redirect';
     if (effectiveKind === 'direct') {
       if (parsed?.mimeType && parsed.mimeType.startsWith('video/') && playMode === 'auto') {
         return parsed.mimeType;
@@ -232,7 +234,6 @@ export function AddWatchLinkPanel({
               type="text"
               inputMode="url"
               required
-              maxLength={1200}
               value={watchUrl}
               onChange={(e) => {
                 const cleaned = sanitizeRawWatchInput(e.target.value);
@@ -303,7 +304,7 @@ export function AddWatchLinkPanel({
       </div>
 
       {/* Player Mode & MIME format controls */}
-      {parsed?.valid && parsed.kind !== 'youtube' && parsed.kind !== 'vimeo' && (
+      {parsed?.valid && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0c0d10]/70 border border-white/[0.08] rounded-xl p-3.5">
           <div>
             <label className="block text-[11px] font-medium text-[#9ea3ae] mb-1">
@@ -315,8 +316,9 @@ export function AddWatchLinkPanel({
               className="w-full bg-[#14161b] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
             >
               <option value="auto">Auto ({parsed.label})</option>
-              <option value="direct">Direct Video Player (MP4 / MKV / WebM)</option>
+              <option value="direct">Direct Video Player (Chrome-style)</option>
               <option value="embed">Embed Web Player (iframe)</option>
+              <option value="redirect">Redirect to Original Page &amp; Player</option>
             </select>
           </div>
           {effectiveKind === 'direct' && (
@@ -344,10 +346,56 @@ export function AddWatchLinkPanel({
       {showPreview && parsed?.valid && effectivePreviewUrl && (
         <div className="space-y-2.5">
           <p className="text-xs font-medium text-[#9ea3ae]">
-            Player Preview ({effectiveKind === 'direct' ? `Direct Video · ${effectiveMime}` : parsed.label})
+            Player Preview (
+            {effectiveKind === 'redirect'
+              ? 'Redirect to Original Page & Player'
+              : effectiveKind === 'direct'
+              ? `Direct Video · ${effectiveMime}`
+              : parsed.label}
+            )
           </p>
           <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black border border-white/[0.08]">
-            {effectiveKind === 'direct' ? (
+            {effectiveKind === 'redirect' ? (
+              <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#0c0d10]">
+                {effectivePosterUrl && (
+                  <>
+                    <img
+                      src={effectivePosterUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover opacity-35"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d10] via-[#0c0d10]/70 to-[#0c0d10]/55" />
+                  </>
+                )}
+                <div className="relative z-10 space-y-3 max-w-md">
+                  <p className="font-display text-base font-semibold text-[#f4f5f7]">
+                    {title || 'Online Watch Link Ready'}
+                  </p>
+                  <p className="text-xs text-[#c7cbd3]">
+                    Viewers will click to open the original video page &amp; player in a new tab.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <a
+                      href={parsed.originalUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      Open Original Page &amp; Player
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setPlayMode('auto')}
+                      className="px-4 py-2.5 text-xs font-medium bg-white/10 hover:bg-white/15 text-[#f4f5f7] rounded-lg transition-colors cursor-pointer"
+                    >
+                      Try In-App Player
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : effectiveKind === 'direct' ? (
               <CinemaVideoPlayer
                 src={effectivePreviewUrl}
                 mimeType={effectiveMime}
@@ -462,7 +510,6 @@ export function AddWatchLinkPanel({
               <input
                 id="watch-link-poster"
                 type="url"
-                maxLength={1200}
                 value={posterUrl}
                 onChange={(e) => setPosterUrl(e.target.value)}
                 placeholder={

@@ -339,13 +339,13 @@ export async function createMovieRecord(input: CreateMovieInput): Promise<string
   };
 
   if (input.driveWebViewLink) {
-    payload.driveWebViewLink = input.driveWebViewLink.slice(0, 600);
+    payload.driveWebViewLink = input.driveWebViewLink.slice(0, 50000);
   }
   if (input.posterDriveFileId) {
     payload.posterDriveFileId = input.posterDriveFileId.slice(0, 128);
   }
   if (input.posterUrl) {
-    payload.posterUrl = input.posterUrl.slice(0, 1200);
+    payload.posterUrl = input.posterUrl.slice(0, 10000);
   }
   if (input.uploadedByEmail) {
     payload.uploadedByEmail = input.uploadedByEmail.slice(0, 200);
@@ -388,6 +388,7 @@ export async function updateMovieRecord(
     posterDriveFileId: string;
     posterUrl: string;
     fileName: string;
+    mimeType: string;
     fileSizeBytes: number;
     sourceWidth: number;
     sourceHeight: number;
@@ -414,10 +415,11 @@ export async function updateMovieRecord(
   if (updates.featured !== undefined) payload.featured = Boolean(updates.featured);
   if (updates.driveFolderId !== undefined) payload.driveFolderId = updates.driveFolderId.slice(0, 128);
   if (updates.driveFolderName !== undefined) payload.driveFolderName = updates.driveFolderName.slice(0, 160);
-  if (updates.driveWebViewLink !== undefined) payload.driveWebViewLink = updates.driveWebViewLink.slice(0, 600);
+  if (updates.driveWebViewLink !== undefined) payload.driveWebViewLink = updates.driveWebViewLink.slice(0, 50000);
   if (updates.posterDriveFileId !== undefined) payload.posterDriveFileId = updates.posterDriveFileId.slice(0, 128);
-  if (updates.posterUrl !== undefined) payload.posterUrl = updates.posterUrl.slice(0, 1200);
+  if (updates.posterUrl !== undefined) payload.posterUrl = updates.posterUrl.slice(0, 10000);
   if (updates.fileName !== undefined) payload.fileName = updates.fileName.trim().slice(0, 260);
+  if (updates.mimeType !== undefined) payload.mimeType = updates.mimeType.trim().slice(0, 120) || 'video/external-link';
   if (updates.fileSizeBytes !== undefined) payload.fileSizeBytes = Math.max(0, Math.round(updates.fileSizeBytes));
   if (updates.sourceWidth !== undefined) payload.sourceWidth = Math.round(safeClamp(updates.sourceWidth, 0, 16384));
   if (updates.sourceHeight !== undefined) payload.sourceHeight = Math.round(safeClamp(updates.sourceHeight, 0, 16384));

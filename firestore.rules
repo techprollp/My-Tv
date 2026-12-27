@@ -120,9 +120,9 @@ service cloud.firestore {
         && isValidId(data.driveFileId)
         && data.driveFolderId is string && data.driveFolderId.size() <= 128
         && data.driveFolderName is string && data.driveFolderName.size() <= 160
-        && (!('driveWebViewLink' in data) || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 600))
+        && (!('driveWebViewLink' in data) || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 50000))
         && (!('posterDriveFileId' in data) || (data.posterDriveFileId is string && data.posterDriveFileId.size() <= 128))
-        && (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 1200))
+        && (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 10000))
         && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 260
         && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
         && data.fileSizeBytes is int && data.fileSizeBytes >= 0
@@ -302,7 +302,7 @@ service cloud.firestore {
             'title', 'synopsis', 'genre', 'releaseYear', 'durationSeconds',
             'rating', 'visibility', 'featured', 'driveFolderId', 'driveFolderName',
             'driveWebViewLink', 'posterDriveFileId', 'posterUrl', 'fileName',
-            'fileSizeBytes', 'sourceWidth', 'sourceHeight', 'maxQuality',
+            'mimeType', 'fileSizeBytes', 'sourceWidth', 'sourceHeight', 'maxQuality',
             'isPublicShared', 'tags', 'updatedAt'
           ])) ||
           (existing().visibility == 'published' && incoming().viewCount == existing().viewCount + 1 && incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'updatedAt']))

@@ -62,13 +62,18 @@ export function PublicWatchView({
   const activeKind =
     modeOverride === 'direct'
       ? 'direct'
-      : modeOverride === 'embed' && playback.kind !== 'drive' && playback.kind !== 'youtube' && playback.kind !== 'vimeo'
+      : modeOverride === 'embed' &&
+        playback.kind !== 'drive' &&
+        playback.kind !== 'youtube' &&
+        playback.kind !== 'vimeo'
       ? 'embed'
       : playback.kind;
-  const previewUrl = activeKind === 'direct' ? playback.originalUrl : playback.playerUrl;
+  const previewUrl =
+    activeKind === 'direct' ? playback.originalUrl : playback.playerUrl;
   const directMime =
     playback.mimeType.startsWith('video/') &&
     playback.mimeType !== 'video/external-link' &&
+    playback.mimeType !== 'video/redirect' &&
     playback.mimeType !== 'video/google-drive' &&
     playback.mimeType !== 'video/youtube' &&
     playback.mimeType !== 'video/vimeo'
@@ -105,7 +110,45 @@ export function PublicWatchView({
         {/* Main Watch Column (YouTube style) */}
         <div className="lg:col-span-8 space-y-4">
           <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.08]">
-            {activeKind === 'direct' ? (
+            {activeKind === 'redirect' ? (
+              <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#0c0d10]">
+                <DriveImage
+                  driveFileId={movie.posterDriveFileId || movie.driveFileId}
+                  posterUrl={movie.posterUrl}
+                  alt={movie.title}
+                  seed={movie.driveFileId || movie.title}
+                  token={token}
+                  className="absolute inset-0 w-full h-full object-cover opacity-40"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d10] via-[#0c0d10]/70 to-[#0c0d10]/50" />
+                <div className="relative z-10 space-y-4 max-w-md">
+                  <h2 className="font-display text-lg sm:text-xl font-bold text-[#f4f5f7] text-balance">
+                    {movie.title}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#c7cbd3]">
+                    Watch this video on its original page &amp; player in a new tab.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                    <a
+                      href={driveOpenUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors shadow-lg"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      Open Original Page &amp; Player
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setModeOverride('direct')}
+                      className="px-4 py-3 text-xs font-medium bg-white/10 hover:bg-white/15 text-[#f4f5f7] rounded-lg transition-colors cursor-pointer"
+                    >
+                      Try In-App Player
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : activeKind === 'direct' ? (
               <CinemaVideoPlayer
                 src={previewUrl}
                 mimeType={directMime}
