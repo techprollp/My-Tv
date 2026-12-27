@@ -17,6 +17,7 @@ import {
   getAvailableQualityTiers,
 } from '../lib/format';
 import { DriveImage } from './DriveImage';
+import { resolveMoviePlayback } from '../lib/watchLink';
 
 interface PublicWatchViewProps {
   movie: MovieRecord;
@@ -54,13 +55,9 @@ export function PublicWatchView({
   }, [movie.id]);
 
   const qualityTiers = getAvailableQualityTiers(movie.maxQuality);
-  const previewUrl = `https://drive.google.com/file/d/${encodeURIComponent(
-    movie.driveFileId
-  )}/preview`;
-
-  const driveOpenUrl =
-    movie.driveWebViewLink ||
-    `https://drive.google.com/file/d/${encodeURIComponent(movie.driveFileId)}/view`;
+  const playback = resolveMoviePlayback(movie);
+  const previewUrl = playback.playerUrl;
+  const driveOpenUrl = playback.originalUrl;
 
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}${window.location.pathname}?watch=${encodeURIComponent(
@@ -91,14 +88,26 @@ export function PublicWatchView({
         {/* Main Watch Column (YouTube style) */}
         <div className="lg:col-span-8 space-y-4">
           <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.08]">
-            <iframe
-              key={previewUrl}
-              src={previewUrl}
-              title={movie.title}
-              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-              allowFullScreen
-              className="w-full h-full border-0"
-            />
+            {playback.kind === 'direct' ? (
+              <video
+                key={previewUrl}
+                src={previewUrl}
+                controls
+                playsInline
+                poster={movie.posterUrl || undefined}
+                className="w-full h-full object-contain bg-black"
+              />
+            ) : (
+              <iframe
+                key={previewUrl}
+                src={previewUrl}
+                title={movie.title}
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                allowFullScreen
+                referrerPolicy="no-referrer-when-downgrade"
+                className="w-full h-full border-0"
+              />
+            )}
           </div>
 
           {/* Title & Action Bar */}
@@ -189,7 +198,7 @@ export function PublicWatchView({
                   className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  Drive
+                  {playback.kind === 'drive' ? 'Drive' : 'Open Link'}
                 </a>
 
                 {canEdit && onEdit && (
@@ -219,8 +228,12 @@ export function PublicWatchView({
                   ? ` (${movie.sourceWidth}×${movie.sourceHeight})`
                   : ''}
               </span>
-              <span aria-hidden="true">·</span>
-              <span>{formatBytes(movie.fileSizeBytes)}</span>
+              {movie.fileSizeBytes > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatBytes(movie.fileSizeBytes)}</span>
+                </>
+              )}
             </div>
 
             <p
@@ -228,7 +241,10 @@ export function PublicWatchView({
                 expandedDesc ? '' : 'line-clamp-3'
               }`}
             >
-              {movie.synopsis || 'Full-quality video streamed directly from Google Drive.'}
+              {movie.synopsis ||
+                (playback.kind === 'drive'
+                  ? 'Full-quality video streamed directly from Google Drive.'
+                  : `Streaming via ${playback.label} link.`)}
             </p>
 
             {movie.synopsis.length > 140 && (
@@ -242,8 +258,9 @@ export function PublicWatchView({
             )}
 
             <p className="text-xs text-[#6c727f] pt-1">
-              Adaptive playback automatically supports qualities from {qualityTiers[0]} down to
-              360p via Google Drive. Use the player gear menu to select a specific resolution.
+              {playback.kind === 'drive'
+                ? `Adaptive playback automatically supports qualities from ${qualityTiers[0]} down to 360p via Google Drive. Use the player gear menu to select a specific resolution.`
+                : `Hosted via ${playback.label}. If embedded playback is blocked by the host, use "Open Link" above to watch directly.`}
             </p>
           </div>
         </div>

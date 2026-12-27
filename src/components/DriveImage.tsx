@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getFallbackPoster } from '../assets';
 import { fetchDriveImageBlobUrl, getPublicDriveThumbnailUrl } from '../lib/driveApi';
+import { isExternalLinkId } from '../lib/watchLink';
 
 interface DriveImageProps {
   driveFileId?: string;
@@ -20,7 +21,8 @@ export function DriveImage({
   className = 'w-full h-full object-cover',
 }: DriveImageProps) {
   const fallback = getFallbackPoster(seed);
-  const publicThumb = driveFileId ? getPublicDriveThumbnailUrl(driveFileId, 960) : null;
+  const realDriveId = driveFileId && !isExternalLinkId(driveFileId) ? driveFileId : undefined;
+  const publicThumb = realDriveId ? getPublicDriveThumbnailUrl(realDriveId, 960) : null;
   const [src, setSrc] = useState<string>(posterUrl || publicThumb || fallback);
   const [stage, setStage] = useState<'primary' | 'publicThumb' | 'fallback'>('primary');
 
@@ -28,8 +30,8 @@ export function DriveImage({
     let active = true;
     setStage('primary');
 
-    if (driveFileId && token) {
-      fetchDriveImageBlobUrl(token, driveFileId)
+    if (realDriveId && token) {
+      fetchDriveImageBlobUrl(token, realDriveId)
         .then((blobUrl) => {
           if (active) setSrc(blobUrl);
         })
@@ -45,7 +47,7 @@ export function DriveImage({
     return () => {
       active = false;
     };
-  }, [driveFileId, posterUrl, publicThumb, token, fallback]);
+  }, [realDriveId, posterUrl, publicThumb, token, fallback]);
 
   const handleError = () => {
     if (stage === 'primary' && publicThumb && src !== publicThumb) {

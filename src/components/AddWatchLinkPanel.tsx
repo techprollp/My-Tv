@@ -1,0 +1,472 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ClipboardPaste,
+  ExternalLink,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
+  Play,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import {
+  MOVIE_GENRES,
+  MOVIE_RATINGS,
+  MOVIE_VISIBILITIES,
+  VIDEO_QUALITY_TIERS,
+  type MovieGenre,
+  type MovieRating,
+  type MovieVisibility,
+  type VideoQualityTier,
+} from '../types';
+import { createMovieRecord } from '../lib/catalogApi';
+import {
+  generateExternalMovieFileId,
+  isValidSafePosterUrl,
+  parseWatchUrl,
+} from '../lib/watchLink';
+
+interface AddWatchLinkPanelProps {
+  user: User;
+  defaultAutoPublish: boolean;
+  onCreated: () => Promise<void>;
+  onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
+  onViewCatalog: () => void;
+}
+
+export function AddWatchLinkPanel({
+  user,
+  defaultAutoPublish,
+  onCreated,
+  onNotify,
+  onViewCatalog,
+}: AddWatchLinkPanelProps) {
+  const [watchUrl, setWatchUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const [synopsis, setSynopsis] = useState('');
+  const [posterUrl, setPosterUrl] = useState('');
+  const [genre, setGenre] = useState<MovieGenre>('Action');
+  const [releaseYear, setReleaseYear] = useState(new Date().getFullYear());
+  const [rating, setRating] = useState<MovieRating>('Unrated');
+  const [maxQuality, setMaxQuality] = useState<VideoQualityTier>('1080p');
+  const [visibility, setVisibility] = useState<MovieVisibility>(
+    defaultAutoPublish ? 'published' : 'draft'
+  );
+  const [featured, setFeatured] = useState(false);
+  const [tagsInput, setTagsInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+
+  const parsed = useMemo(() => {
+    if (!watchUrl.trim()) return null;
+    return parseWatchUrl(watchUrl);
+  }, [watchUrl]);
+
+  const effectivePosterUrl = useMemo(() => {
+    const custom = posterUrl.trim();
+    if (custom && isValidSafePosterUrl(custom)) return custom;
+    return parsed?.posterUrl || '';
+  }, [posterUrl, parsed]);
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text.trim()) {
+        setWatchUrl(text.trim());
+        setShowPreview(true);
+        onNotify('info', 'Link pasted from clipboard.');
+      } else {
+        onNotify('info', 'Clipboard is empty.');
+      }
+    } catch {
+      onNotify('info', 'Press Ctrl+V / Cmd+V inside the link box to paste.');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = parseWatchUrl(watchUrl);
+    if (!check.valid || !check.originalUrl || !check.kind) {
+      onNotify('error', check.error || 'Please paste a valid online watching link.');
+      return;
+    }
+
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      onNotify('error', 'Enter a movie title before saving.');
+      return;
+    }
+
+    if (posterUrl.trim() && !isValidSafePosterUrl(posterUrl)) {
+      onNotify('error', 'Poster URL must start with https:// or http://.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const tags = tagsInput
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 8);
+
+      let hostLabel = 'online-link';
+      try {
+        hostLabel = new URL(check.originalUrl).hostname.replace(/^www\./, '');
+      } catch {
+        // keep default
+      }
+
+      const driveFileId =
+        check.kind === 'drive' && check.driveFileId
+          ? check.driveFileId
+          : generateExternalMovieFileId();
+
+      const folderLabel = check.kind === 'drive' ? 'Google Drive Link' : 'Online Link';
+      const posterToSave = posterUrl.trim() || check.posterUrl || undefined;
+
+      await createMovieRecord({
+        title: trimmedTitle,
+        synopsis: synopsis.trim(),
+        genre,
+        releaseYear: Number(releaseYear) || new Date().getFullYear(),
+        durationSeconds: 0,
+        rating,
+        visibility,
+        featured,
+        driveFileId,
+        driveFolderId: check.kind === 'drive' ? 'drive-link' : 'online-link',
+        driveFolderName: folderLabel,
+        driveWebViewLink: check.originalUrl,
+        posterUrl: posterToSave,
+        fileName: `${hostLabel.slice(0, 120)}`,
+        mimeType: check.mimeType || 'video/external-link',
+        fileSizeBytes: 0,
+        maxQuality,
+        isPublicShared: visibility === 'published',
+        tags,
+        uploadedByUid: user.uid,
+        uploadedByEmail: user.email || undefined,
+      });
+
+      await onCreated();
+      onNotify(
+        'success',
+        visibility === 'published'
+          ? `"${trimmedTitle}" published to My TV Drive.`
+          : `"${trimmedTitle}" saved as ${visibility}.`
+      );
+      setWatchUrl('');
+      setTitle('');
+      setSynopsis('');
+      setPosterUrl('');
+      setTagsInput('');
+      setFeatured(false);
+      setShowPreview(false);
+      onViewCatalog();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to save watch link.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-[#14161b] border border-white/[0.08] rounded-xl p-6 md:p-7 space-y-6 max-w-3xl"
+    >
+      <div className="space-y-1">
+        <h2 className="font-display text-lg font-semibold text-[#f4f5f7] flex items-center gap-2">
+          <Link2 className="w-5 h-5 text-[#e5484d]" />
+          Paste Online Watching Link
+        </h2>
+        <p className="text-xs text-[#9ea3ae] leading-relaxed">
+          Add a movie or video directly using a Google Drive share link, YouTube link, Vimeo link,
+          direct MP4/WebM video URL, or HTTPS embed URL — no file upload required.
+        </p>
+      </div>
+
+      {/* Paste Link Input */}
+      <div className="space-y-2">
+        <label htmlFor="online-watch-url" className="block text-xs font-medium text-[#9ea3ae]">
+          Online Watching URL *
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1">
+            <Link2 className="w-4 h-4 text-[#6c727f] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              id="online-watch-url"
+              type="url"
+              required
+              maxLength={600}
+              value={watchUrl}
+              onChange={(e) => {
+                setWatchUrl(e.target.value);
+                if (!showPreview && e.target.value.trim().startsWith('http')) {
+                  setShowPreview(true);
+                }
+              }}
+              placeholder="https://drive.google.com/file/d/... or https://youtu.be/... or https://.../movie.mp4"
+              className="w-full bg-[#0c0d10] border border-white/10 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => void handlePasteFromClipboard()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ClipboardPaste className="w-4 h-4 text-[#e5484d]" />
+            Paste
+          </button>
+        </div>
+
+        {parsed && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-0.5">
+            {parsed.valid ? (
+              <span className="inline-flex items-center gap-1.5 text-[#46a758]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Detected: <strong className="font-semibold">{parsed.label}</strong>
+              </span>
+            ) : (
+              <span className="text-[#ffd5d6]">{parsed.error}</span>
+            )}
+            {parsed.valid && (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowPreview((p) => !p)}
+                  className="inline-flex items-center gap-1 text-[#c7cbd3] hover:text-white cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {showPreview ? 'Hide preview' : 'Preview player'}
+                </button>
+                <a
+                  href={parsed.originalUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[#9ea3ae] hover:text-[#f4f5f7]"
+                >
+                  Test link
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Live Preview Player */}
+      {showPreview && parsed?.valid && parsed.embedUrl && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-[#9ea3ae]">Player Preview</p>
+          <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black border border-white/[0.08]">
+            {parsed.kind === 'direct' ? (
+              <video
+                key={parsed.embedUrl}
+                src={parsed.embedUrl}
+                controls
+                playsInline
+                className="w-full h-full object-contain bg-black"
+              />
+            ) : (
+              <iframe
+                key={parsed.embedUrl}
+                src={parsed.embedUrl}
+                title="Online watch preview"
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                allowFullScreen
+                referrerPolicy="no-referrer-when-downgrade"
+                className="w-full h-full border-0"
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Title & Poster URL */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="sm:col-span-2">
+          <label htmlFor="watch-link-title" className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+            Movie Title *
+          </label>
+          <input
+            id="watch-link-title"
+            type="text"
+            required
+            maxLength={180}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Enter movie or video title"
+            className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+          />
+        </div>
+
+        <div className="sm:col-span-2">
+          <label htmlFor="watch-link-poster" className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+            Poster Thumbnail URL (optional)
+          </label>
+          <div className="flex items-center gap-3">
+            <div className="relative flex-1">
+              <ImageIcon className="w-4 h-4 text-[#6c727f] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                id="watch-link-poster"
+                type="url"
+                maxLength={1200}
+                value={posterUrl}
+                onChange={(e) => setPosterUrl(e.target.value)}
+                placeholder={
+                  parsed?.posterUrl
+                    ? 'Auto-detected from link — paste a custom URL to override'
+                    : 'https://example.com/poster.jpg'
+                }
+                className="w-full bg-[#0c0d10] border border-white/10 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+              />
+            </div>
+            {effectivePosterUrl && (
+              <img
+                src={effectivePosterUrl}
+                alt="Poster preview"
+                referrerPolicy="no-referrer"
+                className="w-20 h-11 rounded-md object-cover border border-white/10 shrink-0 bg-[#0c0d10]"
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Synopsis */}
+      <div>
+        <label htmlFor="watch-link-synopsis" className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+          Description / Synopsis
+        </label>
+        <textarea
+          id="watch-link-synopsis"
+          rows={3}
+          maxLength={2000}
+          value={synopsis}
+          onChange={(e) => setSynopsis(e.target.value)}
+          placeholder="Short description shown on the public watch page…"
+          className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d] resize-none"
+        />
+      </div>
+
+      {/* Metadata grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="col-span-2 sm:col-span-1">
+          <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Genre</label>
+          <select
+            value={genre}
+            onChange={(e) => setGenre(e.target.value as MovieGenre)}
+            className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+          >
+            {MOVIE_GENRES.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Year</label>
+          <input
+            type="number"
+            min={1888}
+            max={2100}
+            value={releaseYear}
+            onChange={(e) => setReleaseYear(Number(e.target.value))}
+            className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] tabular-nums focus:outline-none focus:border-[#e5484d]"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Rating</label>
+          <select
+            value={rating}
+            onChange={(e) => setRating(e.target.value as MovieRating)}
+            className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+          >
+            {MOVIE_RATINGS.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Quality</label>
+          <select
+            value={maxQuality}
+            onChange={(e) => setMaxQuality(e.target.value as VideoQualityTier)}
+            className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+          >
+            {VIDEO_QUALITY_TIERS.map((q) => (
+              <option key={q} value={q}>
+                {q}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Visibility</label>
+          <select
+            value={visibility}
+            onChange={(e) => setVisibility(e.target.value as MovieVisibility)}
+            className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#f4f5f7] capitalize focus:outline-none focus:border-[#e5484d]"
+          >
+            {MOVIE_VISIBILITIES.map((v) => (
+              <option key={v} value={v}>
+                {v.charAt(0).toUpperCase() + v.slice(1)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+          Tags (comma separated, up to 8)
+        </label>
+        <input
+          type="text"
+          value={tagsInput}
+          onChange={(e) => setTagsInput(e.target.value)}
+          placeholder="hd, trailer, full movie"
+          className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+        />
+      </div>
+
+      <label className="flex items-center gap-3 cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={featured}
+          onChange={(e) => setFeatured(e.target.checked)}
+          className="w-4 h-4 accent-[#e5484d] rounded"
+        />
+        <span className="text-sm text-[#f4f5f7]">Feature this title on the home feed</span>
+      </label>
+
+      <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-[#6c727f]">
+          Only <strong className="text-[#9ea3ae]">Published</strong> titles appear on the public
+          page.
+        </p>
+        <button
+          type="submit"
+          disabled={saving || !parsed?.valid}
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+        >
+          {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+          {saving
+            ? 'Saving…'
+            : visibility === 'published'
+            ? 'Publish Watch Link'
+            : 'Save Watch Link'}
+        </button>
+      </div>
+    </form>
+  );
+}

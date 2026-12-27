@@ -145,7 +145,7 @@ export interface DriveQuotaInfo {
 }
 
 export type AppView = 'library' | 'watchlist' | 'folders' | 'upload' | 'admin' | 'watch';
-export type AdminTab = 'overview' | 'catalog' | 'folders' | 'team' | 'settings';
+export type AdminTab = 'overview' | 'catalog' | 'add-link' | 'folders' | 'team' | 'settings';
 
 export interface ToastMessage {
   id: string;

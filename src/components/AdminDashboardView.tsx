@@ -14,6 +14,7 @@ import {
   HardDrive,
   LayoutDashboard,
   Library,
+  Link2,
   Pencil,
   Play,
   Search,
@@ -54,6 +55,8 @@ import { formatBytes, formatDuration } from '../lib/format';
 import { ConfirmModal } from './ConfirmModal';
 import { FolderPickerModal } from './FolderPickerModal';
 import { FoldersView } from './FoldersView';
+import { AddWatchLinkPanel } from './AddWatchLinkPanel';
+import { isExternalLinkMovie } from '../lib/watchLink';
 
 interface AdminDashboardViewProps {
   user: User;
@@ -211,13 +214,15 @@ export function AdminDashboardView({
     try {
       await Promise.all(
         targets.map(async (m) => {
-          if (visibility === 'published') {
-            await setDriveFilePublicReadable(token, m.driveFileId).catch(() => {});
-            if (m.posterDriveFileId) {
-              await setDriveFilePublicReadable(token, m.posterDriveFileId).catch(() => {});
+          if (!isExternalLinkMovie(m)) {
+            if (visibility === 'published') {
+              await setDriveFilePublicReadable(token, m.driveFileId).catch(() => {});
+              if (m.posterDriveFileId) {
+                await setDriveFilePublicReadable(token, m.posterDriveFileId).catch(() => {});
+              }
+            } else {
+              await removeDriveFilePublicAccess(token, m.driveFileId).catch(() => {});
             }
-          } else {
-            await removeDriveFilePublicAccess(token, m.driveFileId).catch(() => {});
           }
           await updateMovieRecord(m.id, {
             visibility,
@@ -258,10 +263,12 @@ export function AdminDashboardView({
     setDeleting(true);
     try {
       for (const movie of deleteTargets) {
-        if (deleteMode === 'trash') {
-          await trashDriveFile(token, movie.driveFileId);
-        } else if (deleteMode === 'permanent') {
-          await deleteDriveFilePermanently(token, movie.driveFileId);
+        if (!isExternalLinkMovie(movie)) {
+          if (deleteMode === 'trash') {
+            await trashDriveFile(token, movie.driveFileId);
+          } else if (deleteMode === 'permanent') {
+            await deleteDriveFilePermanently(token, movie.driveFileId);
+          }
         }
         await deleteMovieRecord(movie.id);
       }
@@ -328,6 +335,7 @@ export function AdminDashboardView({
   const sidebarItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'catalog', label: 'Catalog', icon: Library },
+    { id: 'add-link', label: 'Add Watch Link', icon: Link2 },
     { id: 'folders', label: 'Drive Folders', icon: HardDrive },
     ...(isAdmin
       ? [
@@ -336,6 +344,8 @@ export function AdminDashboardView({
         ]
       : []),
   ];
+
+  const hasDriveFileTarget = deleteTargets.some((m) => !isExternalLinkMovie(m));
 
   const quotaPercent =
     quota && quota.limitBytes && quota.limitBytes > 0
@@ -454,13 +464,23 @@ export function AdminDashboardView({
                 <h2 className="font-display text-base font-semibold text-[#f4f5f7]">
                   Catalog by Genre
                 </h2>
-                <button
-                  type="button"
-                  onClick={onGoUpload}
-                  className="text-xs font-medium text-[#e5484d] hover:text-[#f2555a] cursor-pointer"
-                >
-                  Upload movie
-                </button>
+                <div className="flex items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setTab('add-link')}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#f4f5f7] hover:text-white cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5 text-[#e5484d]" />
+                    Paste watch link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onGoUpload}
+                    className="text-xs font-medium text-[#e5484d] hover:text-[#f2555a] cursor-pointer"
+                  >
+                    Upload movie
+                  </button>
+                </div>
               </div>
               {stats.byGenre.length === 0 ? (
                 <div className="py-12 text-center text-sm text-[#9ea3ae]">
@@ -521,21 +541,31 @@ export function AdminDashboardView({
                 />
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-[#14161b] border border-white/[0.08] rounded-lg overflow-x-auto">
-                {(['all', 'published', 'draft', 'archived'] as const).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    onClick={() => setStatusFilter(status)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      statusFilter === status
-                        ? 'bg-[#252933] text-[#f4f5f7]'
-                        : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
-                    }`}
-                  >
-                    {status}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTab('add-link')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  Paste Watch Link
+                </button>
+                <div className="flex items-center gap-1 p-1 bg-[#14161b] border border-white/[0.08] rounded-lg overflow-x-auto">
+                  {(['all', 'published', 'draft', 'archived'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => setStatusFilter(status)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        statusFilter === status
+                          ? 'bg-[#252933] text-[#f4f5f7]'
+                          : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
+                      }`}
+                    >
+                      {status}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -657,10 +687,10 @@ export function AdminDashboardView({
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#9ea3ae] whitespace-nowrap">
-                            {formatBytes(movie.fileSizeBytes)}
+                            {movie.fileSizeBytes > 0 ? formatBytes(movie.fileSizeBytes) : '—'}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#9ea3ae] whitespace-nowrap">
-                            {formatDuration(movie.durationSeconds)}
+                            {movie.durationSeconds > 0 ? formatDuration(movie.durationSeconds) : '—'}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#f4f5f7]">
                             {movie.viewCount}
@@ -705,7 +735,7 @@ export function AdminDashboardView({
                                 target="_blank"
                                 rel="noreferrer"
                                 className="p-1.5 text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.06] rounded"
-                                title="Open in Drive"
+                                title={isExternalLinkMovie(movie) ? 'Open watch link' : 'Open in Drive'}
                               >
                                 <ExternalLink className="w-4 h-4" />
                               </a>
@@ -730,6 +760,16 @@ export function AdminDashboardView({
               </div>
             </div>
           </div>
+        )}
+
+        {tab === 'add-link' && (
+          <AddWatchLinkPanel
+            user={user}
+            defaultAutoPublish={settings?.autoPublish ?? true}
+            onCreated={onRefreshAll}
+            onNotify={onNotify}
+            onViewCatalog={() => setTab('catalog')}
+          />
         )}
 
         {tab === 'folders' && (
@@ -940,33 +980,40 @@ export function AdminDashboardView({
               className="mt-0.5 accent-[#e5484d]"
             />
             <span>
-              <strong>Remove from catalog only</strong> — keep video file safe in Google Drive
+              <strong>Remove from catalog only</strong> —{' '}
+              {hasDriveFileTarget
+                ? 'keep video file safe in Google Drive'
+                : 'removes this watch link from My TV Drive'}
             </span>
           </label>
-          <label className="flex items-start gap-2.5 text-xs text-[#f4f5f7] cursor-pointer">
-            <input
-              type="radio"
-              name="deleteMode"
-              checked={deleteMode === 'trash'}
-              onChange={() => setDeleteMode('trash')}
-              className="mt-0.5 accent-[#e5484d]"
-            />
-            <span>
-              <strong>Move to Google Drive Trash</strong> — recoverable for 30 days
-            </span>
-          </label>
-          <label className="flex items-start gap-2.5 text-xs text-[#ffd5d6] cursor-pointer">
-            <input
-              type="radio"
-              name="deleteMode"
-              checked={deleteMode === 'permanent'}
-              onChange={() => setDeleteMode('permanent')}
-              className="mt-0.5 accent-[#e5484d]"
-            />
-            <span>
-              <strong>Permanently delete from Drive</strong> — cannot be undone
-            </span>
-          </label>
+          {hasDriveFileTarget && (
+            <>
+              <label className="flex items-start gap-2.5 text-xs text-[#f4f5f7] cursor-pointer">
+                <input
+                  type="radio"
+                  name="deleteMode"
+                  checked={deleteMode === 'trash'}
+                  onChange={() => setDeleteMode('trash')}
+                  className="mt-0.5 accent-[#e5484d]"
+                />
+                <span>
+                  <strong>Move to Google Drive Trash</strong> — recoverable for 30 days
+                </span>
+              </label>
+              <label className="flex items-start gap-2.5 text-xs text-[#ffd5d6] cursor-pointer">
+                <input
+                  type="radio"
+                  name="deleteMode"
+                  checked={deleteMode === 'permanent'}
+                  onChange={() => setDeleteMode('permanent')}
+                  className="mt-0.5 accent-[#e5484d]"
+                />
+                <span>
+                  <strong>Permanently delete from Drive</strong> — cannot be undone
+                </span>
+              </label>
+            </>
+          )}
         </div>
       </ConfirmModal>
 

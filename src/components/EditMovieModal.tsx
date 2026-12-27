@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FolderOpen, X } from 'lucide-react';
+import { FolderOpen, Link2, X } from 'lucide-react';
 import {
   MOVIE_GENRES,
   MOVIE_RATINGS,
@@ -10,6 +10,7 @@ import {
   type MovieVisibility,
 } from '../types';
 import { FolderPickerModal } from './FolderPickerModal';
+import { isExternalLinkMovie, isValidSafePosterUrl, parseWatchUrl } from '../lib/watchLink';
 
 interface EditMovieModalProps {
   movie: MovieRecord | null;
@@ -28,6 +29,8 @@ interface EditMovieModalProps {
       tags: string[];
       driveFolderId: string;
       driveFolderName: string;
+      driveWebViewLink?: string;
+      posterUrl?: string;
     }
   ) => void;
   onClose: () => void;
@@ -52,7 +55,12 @@ export function EditMovieModal({
   const [tagsInput, setTagsInput] = useState('');
   const [folderId, setFolderId] = useState('root');
   const [folderName, setFolderName] = useState('My Drive');
+  const [watchUrl, setWatchUrl] = useState('');
+  const [posterUrl, setPosterUrl] = useState('');
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  const isOnlineLink = movie ? isExternalLinkMovie(movie) : false;
 
   useEffect(() => {
     if (!movie) return;
@@ -66,12 +74,32 @@ export function EditMovieModal({
     setTagsInput(movie.tags.join(', '));
     setFolderId(movie.driveFolderId || 'root');
     setFolderName(movie.driveFolderName || 'My Drive');
+    setWatchUrl(movie.driveWebViewLink || '');
+    setPosterUrl(movie.posterUrl || '');
+    setUrlError(null);
   }, [movie]);
 
   if (!movie) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setUrlError(null);
+
+    let validatedWatchLink: string | undefined;
+    if (isOnlineLink && watchUrl.trim()) {
+      const check = parseWatchUrl(watchUrl);
+      if (!check.valid || !check.originalUrl) {
+        setUrlError(check.error || 'Enter a valid http:// or https:// watching link.');
+        return;
+      }
+      validatedWatchLink = check.originalUrl;
+    }
+
+    if (posterUrl.trim() && !isValidSafePosterUrl(posterUrl)) {
+      setUrlError('Poster URL must start with https:// or http://.');
+      return;
+    }
+
     const tags = tagsInput
       .split(',')
       .map((t) => t.trim())
@@ -88,6 +116,8 @@ export function EditMovieModal({
       tags,
       driveFolderId: folderId,
       driveFolderName: folderName,
+      ...(validatedWatchLink !== undefined ? { driveWebViewLink: validatedWatchLink } : {}),
+      ...(posterUrl.trim() ? { posterUrl: posterUrl.trim() } : {}),
     });
   };
 
@@ -195,22 +225,63 @@ export function EditMovieModal({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
-                Drive Folder Location
-              </label>
-              <div className="flex items-center justify-between gap-3 bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5">
-                <span className="text-sm text-[#f4f5f7] truncate">{folderName}</span>
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e5484d] hover:text-[#f2555a] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FolderOpen className="w-4 h-4" />
-                  Move Folder
-                </button>
+            {isOnlineLink ? (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+                    Online Watching Link
+                  </label>
+                  <div className="relative">
+                    <Link2 className="w-4 h-4 text-[#6c727f] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="url"
+                      maxLength={600}
+                      value={watchUrl}
+                      onChange={(e) => {
+                        setWatchUrl(e.target.value);
+                        setUrlError(null);
+                      }}
+                      placeholder="https://..."
+                      className="w-full bg-[#0c0d10] border border-white/10 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+                    Poster Thumbnail URL (optional)
+                  </label>
+                  <input
+                    type="url"
+                    maxLength={1200}
+                    value={posterUrl}
+                    onChange={(e) => {
+                      setPosterUrl(e.target.value);
+                      setUrlError(null);
+                    }}
+                    placeholder="https://example.com/poster.jpg"
+                    className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+                  />
+                </div>
+                {urlError && <p className="text-xs text-[#ffd5d6]">{urlError}</p>}
               </div>
-            </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+                  Drive Folder Location
+                </label>
+                <div className="flex items-center justify-between gap-3 bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5">
+                  <span className="text-sm text-[#f4f5f7] truncate">{folderName}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e5484d] hover:text-[#f2555a] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FolderOpen className="w-4 h-4" />
+                    Move Folder
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">

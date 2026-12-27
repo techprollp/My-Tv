@@ -1,4 +1,6 @@
-import { ArrowLeft, FolderCheck } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, Check, Copy, ExternalLink, FolderCheck } from 'lucide-react';
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 import { CINEMA_ASSETS } from '../assets';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
@@ -17,6 +19,24 @@ export function AdminAuthGate({
   onSignIn,
   onBackPublic,
 }: AdminAuthGateProps) {
+  const [copiedHost, setCopiedHost] = useState(false);
+
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const projectId =
+    import.meta.env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId;
+  const isUnauthorizedDomain = Boolean(notice && notice.includes('not authorized for Google Sign-In'));
+
+  const handleCopyDomain = async () => {
+    if (!currentHost) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedHost(true);
+      window.setTimeout(() => setCopiedHost(false), 2000);
+    } catch {
+      setCopiedHost(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#0c0d10] text-[#f4f5f7] relative flex flex-col">
       <div className="fixed inset-0 pointer-events-none">
@@ -94,9 +114,60 @@ export function AdminAuthGate({
           {notice && (
             <div
               role="alert"
-              className="bg-[#1c1416] border border-[#e5484d]/40 text-[#ffd5d6] text-xs px-3.5 py-2.5 rounded-lg"
+              className="bg-[#1c1416] border border-[#e5484d]/40 text-[#ffd5d6] text-xs px-3.5 py-3 rounded-lg space-y-2.5"
             >
-              {notice}
+              <p>{notice}</p>
+
+              {isUnauthorizedDomain && currentHost && (
+                <div className="space-y-2 pt-2 border-t border-[#e5484d]/25">
+                  <div className="flex items-center justify-between gap-2 bg-[#0c0d10]/70 border border-white/[0.08] rounded-md px-2.5 py-1.5">
+                    <span className="font-mono text-[11px] text-[#f4f5f7] truncate">
+                      {currentHost}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDomain()}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#f4f5f7] hover:text-white shrink-0 cursor-pointer"
+                    >
+                      {copiedHost ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#46a758]" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 text-[#9ea3ae]" />
+                          Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={`https://console.firebase.google.com/project/${encodeURIComponent(
+                        projectId
+                      )}/authentication/settings`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#e5484d] hover:bg-[#d63e43] text-white text-[11px] font-medium transition-colors"
+                    >
+                      Open Firebase Auth Settings
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <a
+                      href={`https://console.cloud.google.com/apis/credentials?project=${encodeURIComponent(
+                        projectId
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-[#f4f5f7] text-[11px] font-medium transition-colors"
+                    >
+                      OAuth Origins
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

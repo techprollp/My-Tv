@@ -26,6 +26,7 @@ import {
   removeDriveFilePublicAccess,
   setDriveFilePublicReadable,
 } from './lib/driveApi';
+import { isExternalLinkMovie } from './lib/watchLink';
 import {
   DEFAULT_ALLOWED_FORMATS,
   DEFAULT_LIBRARY_FOLDER_NAME,
@@ -395,28 +396,33 @@ function CinemaApp() {
       tags: string[];
       driveFolderId: string;
       driveFolderName: string;
+      driveWebViewLink?: string;
+      posterUrl?: string;
     }
   ) => {
     if (!token) return;
     setSavingEdit(true);
     try {
-      if (updates.driveFolderId && updates.driveFolderId !== movie.driveFolderId) {
-        await moveDriveFile(
-          token,
-          movie.driveFileId,
-          updates.driveFolderId,
-          movie.driveFolderId
-        );
-      }
-
-      // Sync Drive public sharing permission with visibility status
-      if (updates.visibility === 'published' && movie.visibility !== 'published') {
-        await setDriveFilePublicReadable(token, movie.driveFileId).catch(() => {});
-        if (movie.posterDriveFileId) {
-          await setDriveFilePublicReadable(token, movie.posterDriveFileId).catch(() => {});
+      const isOnlineLink = isExternalLinkMovie(movie);
+      if (!isOnlineLink) {
+        if (updates.driveFolderId && updates.driveFolderId !== movie.driveFolderId) {
+          await moveDriveFile(
+            token,
+            movie.driveFileId,
+            updates.driveFolderId,
+            movie.driveFolderId
+          );
         }
-      } else if (updates.visibility !== 'published' && movie.visibility === 'published') {
-        await removeDriveFilePublicAccess(token, movie.driveFileId).catch(() => {});
+
+        // Sync Drive public sharing permission with visibility status
+        if (updates.visibility === 'published' && movie.visibility !== 'published') {
+          await setDriveFilePublicReadable(token, movie.driveFileId).catch(() => {});
+          if (movie.posterDriveFileId) {
+            await setDriveFilePublicReadable(token, movie.posterDriveFileId).catch(() => {});
+          }
+        } else if (updates.visibility !== 'published' && movie.visibility === 'published') {
+          await removeDriveFilePublicAccess(token, movie.driveFileId).catch(() => {});
+        }
       }
 
       await updateMovieRecord(movie.id, {
