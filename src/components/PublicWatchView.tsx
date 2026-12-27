@@ -17,6 +17,7 @@ import {
   getAvailableQualityTiers,
 } from '../lib/format';
 import { DriveImage } from './DriveImage';
+import { CinemaVideoPlayer } from './CinemaVideoPlayer';
 import { resolveMoviePlayback } from '../lib/watchLink';
 
 interface PublicWatchViewProps {
@@ -47,16 +48,32 @@ export function PublicWatchView({
   const [selectedQuality, setSelectedQuality] = useState<string>('Auto');
   const [expandedDesc, setExpandedDesc] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [modeOverride, setModeOverride] = useState<'auto' | 'direct' | 'embed'>('auto');
 
   useEffect(() => {
     setSelectedQuality('Auto');
     setExpandedDesc(false);
     setCopied(false);
+    setModeOverride('auto');
   }, [movie.id]);
 
   const qualityTiers = getAvailableQualityTiers(movie.maxQuality);
   const playback = resolveMoviePlayback(movie);
-  const previewUrl = playback.playerUrl;
+  const activeKind =
+    modeOverride === 'direct'
+      ? 'direct'
+      : modeOverride === 'embed' && playback.kind !== 'drive' && playback.kind !== 'youtube' && playback.kind !== 'vimeo'
+      ? 'embed'
+      : playback.kind;
+  const previewUrl = activeKind === 'direct' ? playback.originalUrl : playback.playerUrl;
+  const directMime =
+    playback.mimeType.startsWith('video/') &&
+    playback.mimeType !== 'video/external-link' &&
+    playback.mimeType !== 'video/google-drive' &&
+    playback.mimeType !== 'video/youtube' &&
+    playback.mimeType !== 'video/vimeo'
+      ? playback.mimeType
+      : 'video/mp4';
   const driveOpenUrl = playback.originalUrl;
 
   const handleShare = async () => {
@@ -88,14 +105,20 @@ export function PublicWatchView({
         {/* Main Watch Column (YouTube style) */}
         <div className="lg:col-span-8 space-y-4">
           <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.08]">
-            {playback.kind === 'direct' ? (
-              <video
-                key={previewUrl}
+            {activeKind === 'direct' ? (
+              <CinemaVideoPlayer
                 src={previewUrl}
-                controls
-                playsInline
+                mimeType={directMime}
                 poster={movie.posterUrl || undefined}
-                className="w-full h-full object-contain bg-black"
+                title={movie.title}
+                originalUrl={driveOpenUrl}
+                onSwitchToEmbed={
+                  playback.kind !== 'drive' &&
+                  playback.kind !== 'youtube' &&
+                  playback.kind !== 'vimeo'
+                    ? () => setModeOverride('embed')
+                    : undefined
+                }
               />
             ) : (
               <iframe
@@ -104,7 +127,13 @@ export function PublicWatchView({
                 title={movie.title}
                 allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                 allowFullScreen
-                referrerPolicy="no-referrer-when-downgrade"
+                referrerPolicy={
+                  activeKind === 'youtube' || activeKind === 'vimeo'
+                    ? 'strict-origin-when-cross-origin'
+                    : activeKind === 'drive'
+                    ? 'no-referrer-when-downgrade'
+                    : 'no-referrer'
+                }
                 className="w-full h-full border-0"
               />
             )}
@@ -190,6 +219,20 @@ export function PublicWatchView({
                   {copied ? <Check className="w-3.5 h-3.5 text-[#46a758]" /> : <Share2 className="w-3.5 h-3.5" />}
                   {copied ? 'Copied' : 'Share'}
                 </button>
+
+                {playback.kind !== 'drive' &&
+                  playback.kind !== 'youtube' &&
+                  playback.kind !== 'vimeo' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModeOverride(activeKind === 'direct' ? 'embed' : 'direct')
+                      }
+                      className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      {activeKind === 'direct' ? 'Embed Player' : 'Direct Player'}
+                    </button>
+                  )}
 
                 <a
                   href={driveOpenUrl}

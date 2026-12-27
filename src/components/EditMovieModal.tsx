@@ -234,14 +234,15 @@ export function EditMovieModal({
                   <div className="relative">
                     <Link2 className="w-4 h-4 text-[#6c727f] absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
-                      type="url"
+                      type="text"
+                      inputMode="url"
                       maxLength={600}
                       value={watchUrl}
                       onChange={(e) => {
                         setWatchUrl(e.target.value);
                         setUrlError(null);
                       }}
-                      placeholder="https://..."
+                      placeholder="https://... or <iframe> embed code"
                       className="w-full bg-[#0c0d10] border border-white/10 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
                     />
                   </div>

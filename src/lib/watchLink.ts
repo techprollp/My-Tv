@@ -1,6 +1,15 @@
 import type { MovieRecord } from '../types';
 
 export type WatchLinkKind = 'drive' | 'youtube' | 'vimeo' | 'direct' | 'embed';
+export type PlayModeOverride = 'auto' | 'direct' | 'embed';
+
+export const DIRECT_MIME_OPTIONS = [
+  { value: 'video/mp4', label: 'MP4 (video/mp4)' },
+  { value: 'video/webm', label: 'WebM (video/webm)' },
+  { value: 'video/x-matroska', label: 'MKV (video/x-matroska)' },
+  { value: 'video/quicktime', label: 'MOV (video/quicktime)' },
+  { value: 'video/ogg', label: 'OGG (video/ogg)' },
+] as const;
 
 export interface ParsedWatchLink {
   valid: boolean;
@@ -12,16 +21,20 @@ export interface ParsedWatchLink {
   driveFileId?: string;
   posterUrl?: string;
   mimeType?: string;
+  hasMissingMimeParamHint?: boolean;
 }
 
-const DIRECT_VIDEO_EXT_RE = /\.(mp4|webm|m4v|ogg|ogv)(\?|#|$)/i;
+const DIRECT_VIDEO_EXT_RE = /\.(mp4|webm|m4v|mkv|mov|ogg|ogv|m3u8)(\?|#|$)/i;
 const SAFE_DRIVE_ID_RE = /^[a-zA-Z0-9_-]{10,128}$/;
+const IFRAME_SRC_RE = /<iframe[^>]*\ssrc\s*=\s*["']([^"']+)["']/i;
 
 export function isExternalLinkId(driveFileId?: string | null): boolean {
   return Boolean(driveFileId && driveFileId.startsWith('ext_'));
 }
 
-export function isExternalLinkMovie(movie: Pick<MovieRecord, 'driveFileId' | 'mimeType' | 'driveFolderName'>): boolean {
+export function isExternalLinkMovie(
+  movie: Pick<MovieRecord, 'driveFileId' | 'mimeType' | 'driveFolderName'>
+): boolean {
   return (
     isExternalLinkId(movie.driveFileId) ||
     movie.mimeType === 'video/external-link' ||
@@ -41,9 +54,75 @@ export function generateExternalMovieFileId(): string {
   return `ext_${random}`;
 }
 
+export function sanitizeRawWatchInput(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  const iframeMatch = trimmed.match(IFRAME_SRC_RE);
+  if (iframeMatch && iframeMatch[1]) {
+    return iframeMatch[1].replace(/&amp;/g, '&').trim();
+  }
+  return trimmed;
+}
+
+export function inferMimeFromUrl(url: URL): string | null {
+  const mParam =
+    url.searchParams.get('m') ||
+    url.searchParams.get('mime') ||
+    url.searchParams.get('mimeType') ||
+    url.searchParams.get('type');
+  if (mParam && mParam.toLowerCase().startsWith('video/')) {
+    return mParam.toLowerCase();
+  }
+
+  const extMatch = url.pathname.match(DIRECT_VIDEO_EXT_RE);
+  const ext = extMatch ? extMatch[1].toLowerCase() : null;
+  if (!ext) return null;
+
+  switch (ext) {
+    case 'webm':
+      return 'video/webm';
+    case 'mkv':
+      return 'video/x-matroska';
+    case 'mov':
+      return 'video/quicktime';
+    case 'ogg':
+    case 'ogv':
+      return 'video/ogg';
+    case 'm3u8':
+      return 'application/x-mpegURL';
+    case 'm4v':
+    case 'mp4':
+    default:
+      return 'video/mp4';
+  }
+}
+
+export function appendMimeParamToUrl(rawInput: string, mimeType: string): string {
+  const cleaned = sanitizeRawWatchInput(rawInput);
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return cleaned;
+    // Split hash fragment so we insert/replace m= cleanly inside the query string
+    const hashIndex = cleaned.indexOf('#');
+    const baseWithoutHash = hashIndex >= 0 ? cleaned.slice(0, hashIndex) : cleaned;
+    const hashPart = hashIndex >= 0 ? cleaned.slice(hashIndex) : '';
+    const mRegex = /([?&])m=[^&]*/i;
+    if (mRegex.test(baseWithoutHash)) {
+      return `${baseWithoutHash.replace(mRegex, `$1m=${mimeType}`)}${hashPart}`;
+    }
+    const separator = baseWithoutHash.includes('?') ? '&' : '?';
+    return `${baseWithoutHash}${separator}m=${mimeType}${hashPart}`;
+  } catch {
+    return cleaned;
+  }
+}
+
 export function extractDriveFileIdFromUrl(url: URL): string | null {
   const host = url.hostname.toLowerCase();
-  if (!host.includes('drive.google.com') && !host.includes('docs.google.com')) {
+  if (
+    !host.includes('drive.google.com') &&
+    !host.includes('docs.google.com') &&
+    !host.includes('drive.usercontent.google.com')
+  ) {
     return null;
   }
 
@@ -66,7 +145,11 @@ export function extractYouTubeId(url: URL): string | null {
 
   if (host === 'youtu.be') {
     id = url.pathname.split('/').filter(Boolean)[0] || null;
-  } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+  } else if (
+    host === 'youtube.com' ||
+    host === 'm.youtube.com' ||
+    host === 'youtube-nocookie.com'
+  ) {
     if (url.pathname === '/watch') {
       id = url.searchParams.get('v');
     } else {
@@ -92,29 +175,33 @@ export function extractVimeoId(url: URL): string | null {
 }
 
 export function parseWatchUrl(rawInput: string): ParsedWatchLink {
-  const trimmed = rawInput.trim();
-  if (!trimmed) {
+  const cleaned = sanitizeRawWatchInput(rawInput);
+  if (!cleaned) {
     return { valid: false, error: 'Paste an online video or movie watching link.' };
   }
 
-  if (trimmed.length > 600) {
+  if (cleaned.length > 600) {
     return { valid: false, error: 'URL must be 600 characters or fewer.' };
   }
 
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(cleaned);
   } catch {
-    return { valid: false, error: 'Enter a valid full URL starting with https://' };
+    return {
+      valid: false,
+      error: 'Enter a valid full URL starting with https:// (or paste an <iframe> embed code).',
+    };
   }
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return { valid: false, error: 'Only http:// and https:// links are allowed.' };
   }
 
-  const originalUrl = parsed.toString();
+  // Keep exact user-pasted URL so signed tokens / query parameters (like ?m=...) are never altered
+  const originalUrl = cleaned;
 
-  // 1. Google Drive file share / preview link
+  // 1. Google Drive file share / preview / uc / usercontent link
   const driveId = extractDriveFileIdFromUrl(parsed);
   if (driveId) {
     return {
@@ -156,22 +243,29 @@ export function parseWatchUrl(rawInput: string): ParsedWatchLink {
     };
   }
 
-  // 4. Direct video file URL (.mp4, .webm, .m4v, .ogg)
-  if (DIRECT_VIDEO_EXT_RE.test(parsed.pathname)) {
-    const ext = parsed.pathname.split('.').pop()?.toLowerCase() || 'mp4';
-    const mimeType =
-      ext === 'webm' ? 'video/webm' : ext === 'ogg' || ext === 'ogv' ? 'video/ogg' : 'video/mp4';
+  // 4. Direct video file URL ONLY when the pathname itself ends in a video extension
+  //    (Avoids misclassifying web player pages like /player?url=...&m=video/mp4 as raw <video> tags)
+  const inferredMime = inferMimeFromUrl(parsed);
+  const pathHasVideoExt = DIRECT_VIDEO_EXT_RE.test(parsed.pathname);
+  if (pathHasVideoExt && inferredMime) {
     return {
       valid: true,
       kind: 'direct',
-      label: 'Direct Video',
+      label: inferredMime === 'video/x-matroska' ? 'Direct MKV Video' : 'Direct Video',
       originalUrl,
       embedUrl: originalUrl,
-      mimeType,
+      mimeType: inferredMime,
     };
   }
 
   // 5. Generic HTTPS embed / streaming page link
+  const hasMissingMimeParamHint =
+    !parsed.searchParams.has('m') &&
+    (parsed.pathname.toLowerCase().includes('player') ||
+      parsed.pathname.toLowerCase().includes('watch') ||
+      parsed.pathname.toLowerCase().includes('stream') ||
+      parsed.pathname.toLowerCase().includes('video'));
+
   return {
     valid: true,
     kind: 'embed',
@@ -179,6 +273,7 @@ export function parseWatchUrl(rawInput: string): ParsedWatchLink {
     originalUrl,
     embedUrl: originalUrl,
     mimeType: 'video/external-link',
+    hasMissingMimeParamHint,
   };
 }
 
@@ -199,15 +294,46 @@ export function resolveMoviePlayback(movie: MovieRecord): {
   playerUrl: string;
   originalUrl: string;
   label: string;
+  mimeType: string;
 } {
   if (movie.driveWebViewLink && isExternalLinkMovie(movie)) {
     const parsed = parseWatchUrl(movie.driveWebViewLink);
     if (parsed.valid && parsed.kind && parsed.embedUrl && parsed.originalUrl && parsed.label) {
+      // Honor explicit Direct Video MIME type saved from the Admin Panel
+      const savedMime = (movie.mimeType || '').toLowerCase();
+      const savedAsDirect =
+        savedMime.startsWith('video/') &&
+        savedMime !== 'video/external-link' &&
+        savedMime !== 'video/google-drive' &&
+        savedMime !== 'video/youtube' &&
+        savedMime !== 'video/vimeo';
+
+      if (savedAsDirect && parsed.kind !== 'drive' && parsed.kind !== 'youtube' && parsed.kind !== 'vimeo') {
+        return {
+          kind: 'direct',
+          playerUrl: parsed.originalUrl,
+          originalUrl: parsed.originalUrl,
+          label: 'Direct Video',
+          mimeType: savedMime,
+        };
+      }
+
+      if (savedMime === 'video/external-link' && parsed.kind === 'direct') {
+        return {
+          kind: 'embed',
+          playerUrl: parsed.originalUrl,
+          originalUrl: parsed.originalUrl,
+          label: 'Online Embed',
+          mimeType: savedMime,
+        };
+      }
+
       return {
         kind: parsed.kind,
         playerUrl: parsed.embedUrl,
         originalUrl: parsed.originalUrl,
         label: parsed.label,
+        mimeType: parsed.mimeType || savedMime || 'video/mp4',
       };
     }
   }
@@ -219,5 +345,6 @@ export function resolveMoviePlayback(movie: MovieRecord): {
     originalUrl:
       movie.driveWebViewLink || `https://drive.google.com/file/d/${safeDriveId}/view`,
     label: 'Google Drive',
+    mimeType: 'video/google-drive',
   };
 }

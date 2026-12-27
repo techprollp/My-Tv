@@ -21,10 +21,15 @@ import {
 } from '../types';
 import { createMovieRecord } from '../lib/catalogApi';
 import {
+  appendMimeParamToUrl,
+  DIRECT_MIME_OPTIONS,
   generateExternalMovieFileId,
   isValidSafePosterUrl,
   parseWatchUrl,
+  sanitizeRawWatchInput,
+  type PlayModeOverride,
 } from '../lib/watchLink';
+import { CinemaVideoPlayer } from './CinemaVideoPlayer';
 
 interface AddWatchLinkPanelProps {
   user: User;
@@ -56,11 +61,37 @@ export function AddWatchLinkPanel({
   const [tagsInput, setTagsInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [playMode, setPlayMode] = useState<PlayModeOverride>('auto');
+  const [directMime, setDirectMime] = useState<string>('video/mp4');
 
   const parsed = useMemo(() => {
     if (!watchUrl.trim()) return null;
     return parseWatchUrl(watchUrl);
   }, [watchUrl]);
+
+  const effectiveKind = useMemo(() => {
+    if (!parsed?.valid || !parsed.kind) return null;
+    if (playMode === 'direct') return 'direct';
+    if (playMode === 'embed') return parsed.kind === 'drive' || parsed.kind === 'youtube' || parsed.kind === 'vimeo' ? parsed.kind : 'embed';
+    return parsed.kind;
+  }, [parsed, playMode]);
+
+  const effectiveMime = useMemo(() => {
+    if (effectiveKind === 'direct') {
+      if (parsed?.mimeType && parsed.mimeType.startsWith('video/') && playMode === 'auto') {
+        return parsed.mimeType;
+      }
+      return directMime;
+    }
+    if (effectiveKind === 'embed') return 'video/external-link';
+    return parsed?.mimeType || 'video/external-link';
+  }, [effectiveKind, parsed, playMode, directMime]);
+
+  const effectivePreviewUrl = useMemo(() => {
+    if (!parsed?.valid) return '';
+    if (effectiveKind === 'direct') return parsed.originalUrl || '';
+    return parsed.embedUrl || parsed.originalUrl || '';
+  }, [parsed, effectiveKind]);
 
   const effectivePosterUrl = useMemo(() => {
     const custom = posterUrl.trim();
@@ -72,7 +103,8 @@ export function AddWatchLinkPanel({
     try {
       const text = await navigator.clipboard.readText();
       if (text.trim()) {
-        setWatchUrl(text.trim());
+        const cleaned = sanitizeRawWatchInput(text);
+        setWatchUrl(cleaned);
         setShowPreview(true);
         onNotify('info', 'Link pasted from clipboard.');
       } else {
@@ -140,7 +172,7 @@ export function AddWatchLinkPanel({
         driveWebViewLink: check.originalUrl,
         posterUrl: posterToSave,
         fileName: `${hostLabel.slice(0, 120)}`,
-        mimeType: check.mimeType || 'video/external-link',
+        mimeType: effectiveMime || check.mimeType || 'video/external-link',
         fileSizeBytes: 0,
         maxQuality,
         isPublicShared: visibility === 'published',
@@ -197,17 +229,31 @@ export function AddWatchLinkPanel({
             <Link2 className="w-4 h-4 text-[#6c727f] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               id="online-watch-url"
-              type="url"
+              type="text"
+              inputMode="url"
               required
-              maxLength={600}
+              maxLength={1200}
               value={watchUrl}
               onChange={(e) => {
-                setWatchUrl(e.target.value);
-                if (!showPreview && e.target.value.trim().startsWith('http')) {
+                const cleaned = sanitizeRawWatchInput(e.target.value);
+                setWatchUrl(cleaned);
+                const nextParsed = parseWatchUrl(cleaned);
+                if (
+                  nextParsed.valid &&
+                  nextParsed.mimeType &&
+                  nextParsed.mimeType.startsWith('video/') &&
+                  nextParsed.mimeType !== 'video/external-link' &&
+                  nextParsed.mimeType !== 'video/google-drive' &&
+                  nextParsed.mimeType !== 'video/youtube' &&
+                  nextParsed.mimeType !== 'video/vimeo'
+                ) {
+                  setDirectMime(nextParsed.mimeType);
+                }
+                if (!showPreview && cleaned.startsWith('http')) {
                   setShowPreview(true);
                 }
               }}
-              placeholder="https://drive.google.com/file/d/... or https://youtu.be/... or https://.../movie.mp4"
+              placeholder="Paste URL or <iframe> embed code (Drive, YouTube, Vimeo, MP4, MKV, WebM…)"
               className="w-full bg-[#0c0d10] border border-white/10 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
             />
           </div>
@@ -256,31 +302,135 @@ export function AddWatchLinkPanel({
         )}
       </div>
 
+      {/* Player Mode & MIME format controls */}
+      {parsed?.valid && parsed.kind !== 'youtube' && parsed.kind !== 'vimeo' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0c0d10]/70 border border-white/[0.08] rounded-xl p-3.5">
+          <div>
+            <label className="block text-[11px] font-medium text-[#9ea3ae] mb-1">
+              Player Mode
+            </label>
+            <select
+              value={playMode}
+              onChange={(e) => setPlayMode(e.target.value as PlayModeOverride)}
+              className="w-full bg-[#14161b] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+            >
+              <option value="auto">Auto ({parsed.label})</option>
+              <option value="direct">Direct Video Player (MP4 / MKV / WebM)</option>
+              <option value="embed">Embed Web Player (iframe)</option>
+            </select>
+          </div>
+          {effectiveKind === 'direct' && (
+            <div>
+              <label className="block text-[11px] font-medium text-[#9ea3ae] mb-1">
+                Video Format (MIME Type)
+              </label>
+              <select
+                value={directMime}
+                onChange={(e) => setDirectMime(e.target.value)}
+                className="w-full bg-[#14161b] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+              >
+                {DIRECT_MIME_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Live Preview Player */}
-      {showPreview && parsed?.valid && parsed.embedUrl && (
-        <div className="space-y-2">
-          <p className="text-xs font-medium text-[#9ea3ae]">Player Preview</p>
+      {showPreview && parsed?.valid && effectivePreviewUrl && (
+        <div className="space-y-2.5">
+          <p className="text-xs font-medium text-[#9ea3ae]">
+            Player Preview ({effectiveKind === 'direct' ? `Direct Video · ${effectiveMime}` : parsed.label})
+          </p>
           <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black border border-white/[0.08]">
-            {parsed.kind === 'direct' ? (
-              <video
-                key={parsed.embedUrl}
-                src={parsed.embedUrl}
-                controls
-                playsInline
-                className="w-full h-full object-contain bg-black"
+            {effectiveKind === 'direct' ? (
+              <CinemaVideoPlayer
+                src={effectivePreviewUrl}
+                mimeType={effectiveMime}
+                poster={effectivePosterUrl || undefined}
+                title={title || 'Preview video'}
+                originalUrl={parsed.originalUrl}
+                onSwitchToEmbed={() => setPlayMode('embed')}
               />
             ) : (
               <iframe
-                key={parsed.embedUrl}
-                src={parsed.embedUrl}
+                key={effectivePreviewUrl}
+                src={effectivePreviewUrl}
                 title="Online watch preview"
                 allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                 allowFullScreen
-                referrerPolicy="no-referrer-when-downgrade"
+                referrerPolicy={
+                  effectiveKind === 'youtube' || effectiveKind === 'vimeo'
+                    ? 'strict-origin-when-cross-origin'
+                    : effectiveKind === 'drive'
+                    ? 'no-referrer-when-downgrade'
+                    : 'no-referrer'
+                }
                 className="w-full h-full border-0"
               />
             )}
           </div>
+
+          {parsed.kind !== 'youtube' && parsed.kind !== 'vimeo' && (
+            <div className="space-y-2 text-[11px] text-[#9ea3ae] bg-[#0c0d10]/70 border border-white/[0.08] rounded-lg px-3 py-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[#c7cbd3]">
+                  External player showing &quot;Missing MIME type&quot; / &quot;parameter m&quot;?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWatchUrl(appendMimeParamToUrl(watchUrl, 'video/mp4'));
+                    setDirectMime('video/mp4');
+                    setPlayMode('embed');
+                  }}
+                  className="px-2 py-1 rounded bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
+                >
+                  + m=video/mp4
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWatchUrl(appendMimeParamToUrl(watchUrl, 'video/x-matroska'));
+                    setDirectMime('video/x-matroska');
+                    setPlayMode('embed');
+                  }}
+                  className="px-2 py-1 rounded bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
+                >
+                  + m=video/x-matroska
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWatchUrl(appendMimeParamToUrl(watchUrl, 'mp4'));
+                    setDirectMime('video/mp4');
+                    setPlayMode('embed');
+                  }}
+                  className="px-2 py-1 rounded bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
+                >
+                  + m=mp4
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlayMode(effectiveKind === 'direct' ? 'embed' : 'direct')}
+                  className="px-2 py-1 rounded bg-[#e5484d]/20 hover:bg-[#e5484d]/30 text-[#ffd5d6] cursor-pointer"
+                >
+                  Switch to {effectiveKind === 'direct' ? 'Embed Player' : 'Direct Video'}
+                </button>
+              </div>
+              <p className="text-[#6c727f] leading-relaxed">
+                Click <strong className="text-[#9ea3ae]">Test link</strong> above to check if the
+                URL plays in a new tab. If it shows the same error there, the external site is
+                missing a valid <code className="font-mono text-[#9ea3ae]">m</code> parameter—upload
+                the video to Drive or paste a direct <code className="font-mono text-[#9ea3ae]">.mp4</code> /
+                Drive / YouTube link instead.
+              </p>
+            </div>
+          )}
         </div>
       )}
 
