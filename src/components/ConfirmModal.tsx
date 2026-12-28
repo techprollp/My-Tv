@@ -41,14 +41,14 @@ export function ConfirmModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
     >
-      <div className="w-full max-w-md bg-[#14161b] border border-white/10 rounded-xl shadow-2xl overflow-hidden">
-        <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-4 border-b border-white/[0.06]">
-          <h2 id="confirm-modal-title" className="font-display text-lg font-semibold text-[#f4f5f7]">
+      <div className="w-full max-w-md max-h-[92dvh] flex flex-col bg-[#14161b] border border-white/10 rounded-xl shadow-2xl overflow-hidden">
+        <div className="flex items-start justify-between gap-4 px-4 sm:px-6 pt-4 sm:pt-6 pb-3.5 sm:pb-4 border-b border-white/[0.06]">
+          <h2 id="confirm-modal-title" className="font-display text-base sm:text-lg font-semibold text-[#f4f5f7]">
             {title}
           </h2>
           <button
@@ -62,7 +62,7 @@ export function ConfirmModal({
           </button>
         </div>
 
-        <div className="px-6 py-5 space-y-4">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 space-y-4 overflow-y-auto">
           <p className="text-sm text-[#9ea3ae] leading-relaxed">{description}</p>
           {details && details.length > 0 && (
             <ul className="max-h-40 overflow-y-auto space-y-1.5 bg-[#0c0d10] border border-white/[0.06] rounded-lg p-3 text-xs text-[#f4f5f7]">
@@ -76,12 +76,12 @@ export function ConfirmModal({
           {children}
         </div>
 
-        <div className="flex items-center justify-end gap-3 px-6 py-4 bg-[#101216] border-t border-white/[0.06]">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 bg-[#101216] border-t border-white/[0.06]">
           <button
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             {cancelLabel}
           </button>
@@ -89,7 +89,7 @@ export function ConfirmModal({
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className={`px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+            className={`w-full sm:w-auto min-h-[42px] sm:min-h-0 px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
               destructive
                 ? 'bg-[#e5484d] hover:bg-[#f2555a]'
                 : 'bg-[#e5484d] hover:bg-[#f2555a]'

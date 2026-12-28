@@ -10,11 +10,14 @@ import {
 } from 'recharts';
 import {
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderOpen,
   HardDrive,
   LayoutDashboard,
   Library,
   Link2,
+  Loader2,
   Pencil,
   Play,
   Search,
@@ -69,11 +72,39 @@ interface AdminDashboardViewProps {
   onWatch: (movie: MovieRecord) => void;
   onEdit: (movie: MovieRecord) => void;
   onGoUpload: () => void;
+  onUploadToFolder?: (folder: { id: string; name: string }) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
   onAuthExpired: () => void;
 }
 
 type DeleteMode = 'catalog' | 'trash' | 'permanent';
+type SourceFilter = 'all' | 'drive' | 'terabox' | 'link';
+type MovieSourceKind = 'drive' | 'drive-link' | 'terabox' | 'link';
+
+function getMovieSourceKind(movie: MovieRecord): MovieSourceKind {
+  if (!isExternalLinkMovie(movie)) return 'drive';
+  if (movie.mimeType === 'video/terabox' || movie.driveFolderName === 'TeraBox Link') {
+    return 'terabox';
+  }
+  if (movie.mimeType === 'video/google-drive' || movie.driveFolderName === 'Google Drive Link') {
+    return 'drive-link';
+  }
+  return 'link';
+}
+
+function getMovieSourceLabel(kind: MovieSourceKind): string {
+  switch (kind) {
+    case 'drive':
+      return 'Direct Drive';
+    case 'drive-link':
+      return 'Drive Link';
+    case 'terabox':
+      return 'TeraBox';
+    case 'link':
+    default:
+      return 'Web Link';
+  }
+}
 
 export function AdminDashboardView({
   user,
@@ -86,6 +117,7 @@ export function AdminDashboardView({
   onWatch,
   onEdit,
   onGoUpload,
+  onUploadToFolder,
   onNotify,
   onAuthExpired,
 }: AdminDashboardViewProps) {
@@ -97,7 +129,9 @@ export function AdminDashboardView({
   // Catalog filters & bulk selection
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | MovieVisibility>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // Destructive delete modal state
   const [deleteTargets, setDeleteTargets] = useState<MovieRecord[]>([]);
@@ -177,10 +211,33 @@ export function AdminDashboardView({
     return movies.filter((m) => isAdmin || m.uploadedByUid === user.uid);
   }, [movies, isAdmin, user.uid]);
 
+  const sourceCounts = useMemo(() => {
+    let drive = 0;
+    let terabox = 0;
+    let link = 0;
+    let published = 0;
+    let drafts = 0;
+    for (const m of manageableMovies) {
+      if (m.visibility === 'published') published += 1;
+      else if (m.visibility === 'draft') drafts += 1;
+      const src = getMovieSourceKind(m);
+      if (src === 'drive') drive += 1;
+      else if (src === 'terabox') terabox += 1;
+      else link += 1;
+    }
+    return { drive, terabox, link, published, drafts };
+  }, [manageableMovies]);
+
   const filteredMovies = useMemo(() => {
     const q = search.trim().toLowerCase();
     return manageableMovies.filter((m) => {
       if (statusFilter !== 'all' && m.visibility !== statusFilter) return false;
+      if (sourceFilter !== 'all') {
+        const src = getMovieSourceKind(m);
+        if (sourceFilter === 'drive' && src !== 'drive') return false;
+        if (sourceFilter === 'terabox' && src !== 'terabox') return false;
+        if (sourceFilter === 'link' && src !== 'link' && src !== 'drive-link') return false;
+      }
       if (!q) return true;
       return (
         m.title.toLowerCase().includes(q) ||
@@ -189,7 +246,7 @@ export function AdminDashboardView({
         m.fileName.toLowerCase().includes(q)
       );
     });
-  }, [manageableMovies, search, statusFilter]);
+  }, [manageableMovies, search, statusFilter, sourceFilter]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -240,6 +297,45 @@ export function AdminDashboardView({
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Bulk update failed.');
+    }
+  };
+
+  const handleTogglePublish = async (movie: MovieRecord) => {
+    const nextVisibility: MovieVisibility =
+      movie.visibility === 'published' ? 'draft' : 'published';
+    setTogglingId(movie.id);
+    try {
+      if (!isExternalLinkMovie(movie)) {
+        if (nextVisibility === 'published') {
+          await setDriveFilePublicReadable(token, movie.driveFileId).catch(() => {});
+          if (movie.posterDriveFileId) {
+            await setDriveFilePublicReadable(token, movie.posterDriveFileId).catch(() => {});
+          }
+        } else {
+          await removeDriveFilePublicAccess(token, movie.driveFileId).catch(() => {});
+        }
+      }
+      await updateMovieRecord(movie.id, {
+        visibility: nextVisibility,
+        isPublicShared: nextVisibility === 'published',
+      });
+      await onRefreshAll();
+      onNotify(
+        'success',
+        nextVisibility === 'published'
+          ? `"${movie.title}" is now published and live.`
+          : `"${movie.title}" unpublished (moved to Draft${
+              !isExternalLinkMovie(movie) ? ' & Drive link access removed' : ''
+            }).`
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        onAuthExpired();
+        return;
+      }
+      onNotify('error', err instanceof Error ? err.message : 'Unable to change visibility.');
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -353,17 +449,20 @@ export function AdminDashboardView({
       : null;
 
   return (
-    <div className="max-w-[1400px] mx-auto px-6 md:px-10 py-8 flex flex-col lg:flex-row gap-8">
-      {/* Sidebar rail */}
+    <div className="max-w-[1400px] mx-auto px-3.5 sm:px-6 md:px-10 py-5 sm:py-8 pb-24 lg:pb-10 flex flex-col lg:flex-row gap-5 lg:gap-8 overflow-x-clip">
+      {/* Sidebar rail (full-fit grid on mobile, sticky rail on desktop) */}
       <aside className="lg:w-60 shrink-0">
-        <div className="lg:sticky lg:top-24 space-y-6">
+        <div className="lg:sticky lg:top-24 space-y-3.5 lg:space-y-6">
           <div>
             <h1 className="font-display text-xl font-bold text-[#f4f5f7]">Admin Console</h1>
-            <p className="text-xs text-[#9ea3ae] mt-1">
+            <p className="text-xs text-[#9ea3ae] mt-0.5">
               {isAdmin ? 'Full library administration' : 'Manage your uploaded movies'}
             </p>
           </div>
-          <nav className="flex lg:flex-col gap-1 overflow-x-auto pb-1 lg:pb-0">
+          <nav
+            aria-label="Admin sections"
+            className="grid grid-cols-3 sm:grid-cols-6 lg:flex lg:flex-col gap-1.5 lg:gap-1"
+          >
             {sidebarItems.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -372,14 +471,16 @@ export function AdminDashboardView({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-2.5 min-h-[54px] lg:min-h-[42px] px-2 lg:px-3.5 py-2 lg:py-2.5 rounded-lg text-[11px] sm:text-xs lg:text-sm font-medium transition-colors text-center lg:text-left leading-tight cursor-pointer border lg:border-transparent ${
                     active
-                      ? 'bg-[#1b1e25] text-[#f4f5f7]'
-                      : 'text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.04]'
+                      ? 'bg-[#1b1e25] border-[#e5484d]/45 text-[#f4f5f7]'
+                      : 'bg-[#14161b] lg:bg-transparent border-white/[0.06] text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.04]'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${active ? 'text-[#e5484d]' : 'text-[#6c727f]'}`} />
-                  {item.label}
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${active ? 'text-[#e5484d]' : 'text-[#6c727f]'}`}
+                  />
+                  <span className="line-clamp-1">{item.label}</span>
                 </button>
               );
             })}
@@ -388,42 +489,42 @@ export function AdminDashboardView({
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 min-w-0 space-y-6">
+      <div className="flex-1 min-w-0 space-y-5 sm:space-y-6">
         {tab === 'overview' && (
-          <div className="space-y-6">
+          <div className="space-y-5 sm:space-y-6">
             {/* Real KPI strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-5">
-                <p className="text-xs text-[#9ea3ae]">Total Movies</p>
-                <p className="font-display text-3xl font-bold text-[#f4f5f7] tabular-nums mt-2">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-3.5 sm:p-5">
+                <p className="text-[11px] sm:text-xs text-[#9ea3ae]">Total Movies</p>
+                <p className="font-display text-2xl sm:text-3xl font-bold text-[#f4f5f7] tabular-nums mt-1.5 sm:mt-2">
                   {stats.totalMovies}
                 </p>
-                <p className="text-xs text-[#6c727f] tabular-nums mt-1">
+                <p className="text-[11px] sm:text-xs text-[#6c727f] tabular-nums mt-1">
                   {stats.published} published · {stats.drafts} draft
                 </p>
               </div>
-              <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-5">
-                <p className="text-xs text-[#9ea3ae]">Catalog Size</p>
-                <p className="font-display text-3xl font-bold text-[#f4f5f7] tabular-nums mt-2">
+              <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-3.5 sm:p-5">
+                <p className="text-[11px] sm:text-xs text-[#9ea3ae]">Catalog Size</p>
+                <p className="font-display text-2xl sm:text-3xl font-bold text-[#f4f5f7] tabular-nums mt-1.5 sm:mt-2">
                   {formatBytes(stats.totalBytes)}
                 </p>
-                <p className="text-xs text-[#6c727f] tabular-nums mt-1">
+                <p className="text-[11px] sm:text-xs text-[#6c727f] tabular-nums mt-1">
                   {stats.totalDurationHours.toFixed(1)} hrs total runtime
                 </p>
               </div>
-              <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-5">
-                <p className="text-xs text-[#9ea3ae]">Total Views</p>
-                <p className="font-display text-3xl font-bold text-[#f4f5f7] tabular-nums mt-2">
+              <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-3.5 sm:p-5">
+                <p className="text-[11px] sm:text-xs text-[#9ea3ae]">Total Views</p>
+                <p className="font-display text-2xl sm:text-3xl font-bold text-[#f4f5f7] tabular-nums mt-1.5 sm:mt-2">
                   {stats.totalViews}
                 </p>
-                <p className="text-xs text-[#6c727f] mt-1">Recorded playbacks</p>
+                <p className="text-[11px] sm:text-xs text-[#6c727f] mt-1">Recorded playbacks</p>
               </div>
-              <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-5">
-                <p className="text-xs text-[#9ea3ae]">Drive Storage</p>
-                <p className="font-display text-3xl font-bold text-[#f4f5f7] tabular-nums mt-2">
+              <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-3.5 sm:p-5">
+                <p className="text-[11px] sm:text-xs text-[#9ea3ae]">Drive Storage</p>
+                <p className="font-display text-2xl sm:text-3xl font-bold text-[#f4f5f7] tabular-nums mt-1.5 sm:mt-2">
                   {quota ? formatBytes(quota.usageBytes) : '—'}
                 </p>
-                <p className="text-xs text-[#6c727f] tabular-nums mt-1">
+                <p className="text-[11px] sm:text-xs text-[#6c727f] tabular-nums mt-1">
                   {quota?.limitBytes
                     ? `of ${formatBytes(quota.limitBytes)} (${quotaPercent}%)`
                     : 'Live Google Drive quota'}
@@ -459,12 +560,12 @@ export function AdminDashboardView({
             )}
 
             {/* Genre Distribution Chart */}
-            <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-6 space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <h2 className="font-display text-base font-semibold text-[#f4f5f7]">
                   Catalog by Genre
                 </h2>
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-3 sm:gap-4">
                   <button
                     type="button"
                     onClick={() => setTab('add-link')}
@@ -529,71 +630,119 @@ export function AdminDashboardView({
         {tab === 'catalog' && (
           <div className="space-y-4">
             {/* Toolbar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="relative flex-1 max-w-sm">
-                <Search className="w-4 h-4 text-[#6c727f] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search title, genre, folder…"
-                  className="w-full bg-[#14161b] border border-white/[0.08] rounded-lg pl-9 pr-3 py-2 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
-                />
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+                <div className="relative flex-1 sm:max-w-sm">
+                  <Search className="w-4 h-4 text-[#6c727f] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search title, genre, folder…"
+                    className="w-full min-h-[42px] bg-[#14161b] border border-white/[0.08] rounded-lg pl-9 pr-3 py-2 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 sm:flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onGoUpload}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <HardDrive className="w-3.5 h-3.5 text-[#e5484d] shrink-0" />
+                    Upload Video
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('add-link')}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 py-2 text-xs font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5 shrink-0" />
+                    Add Link / TeraBox
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTab('add-link')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Link2 className="w-3.5 h-3.5" />
-                  Paste Watch Link
-                </button>
-                <div className="flex items-center gap-1 p-1 bg-[#14161b] border border-white/[0.08] rounded-lg overflow-x-auto">
-                  {(['all', 'published', 'draft', 'archived'] as const).map((status) => (
-                    <button
-                      key={status}
-                      type="button"
-                      onClick={() => setStatusFilter(status)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        statusFilter === status
-                          ? 'bg-[#252933] text-[#f4f5f7]'
-                          : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
-                      }`}
-                    >
-                      {status}
-                    </button>
-                  ))}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
+                  <div className="grid grid-cols-4 sm:flex items-center gap-1 p-1 bg-[#14161b] border border-white/[0.08] rounded-lg w-full sm:w-auto">
+                    {(['all', 'published', 'draft', 'archived'] as const).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setStatusFilter(status)}
+                        className={`px-2 sm:px-3 py-2 sm:py-1.5 text-[11px] sm:text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap text-center cursor-pointer ${
+                          statusFilter === status
+                            ? 'bg-[#252933] text-[#f4f5f7]'
+                            : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    ))}
+                  </div>
+
+                  <select
+                    value={sourceFilter}
+                    onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
+                    aria-label="Filter by source"
+                    className="w-full sm:w-auto min-h-[40px] sm:min-h-[36px] bg-[#14161b] border border-white/[0.08] rounded-lg px-3 py-2 text-xs font-medium text-[#f4f5f7] focus:outline-none focus:border-[#e5484d] cursor-pointer"
+                  >
+                    <option value="all">All Sources ({manageableMovies.length})</option>
+                    <option value="drive">Direct Drive ({sourceCounts.drive})</option>
+                    <option value="terabox">TeraBox ({sourceCounts.terabox})</option>
+                    <option value="link">Web / Drive Links ({sourceCounts.link})</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] sm:text-xs text-[#9ea3ae] tabular-nums">
+                    {sourceCounts.published} published · {sourceCounts.drafts} draft ·{' '}
+                    {sourceCounts.drive} Drive · {sourceCounts.terabox + sourceCounts.link} links
+                  </p>
+                  {filteredMovies.length > 0 && (
+                    <label className="md:hidden inline-flex items-center gap-1.5 text-xs text-[#c7cbd3] shrink-0 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={
+                          filteredMovies.length > 0 &&
+                          selectedIds.size === filteredMovies.length
+                        }
+                        onChange={toggleSelectAll}
+                        className="w-4 h-4 accent-[#e5484d]"
+                      />
+                      All
+                    </label>
+                  )}
                 </div>
               </div>
             </div>
 
             {/* Bulk Action Bar */}
             {selectedIds.size > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-[#1b1e25] border border-white/10 rounded-lg text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 bg-[#1b1e25] border border-white/10 rounded-lg text-xs">
                 <span className="text-[#f4f5f7] font-medium tabular-nums">
                   {selectedIds.size} selected
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex items-center gap-1.5 sm:gap-2">
                   <button
                     type="button"
                     onClick={() => void handleBulkVisibility('published')}
-                    className="px-3 py-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
+                    className="min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
                   >
                     Publish
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleBulkVisibility('draft')}
-                    className="px-3 py-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
+                    className="min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
                   >
                     Set Draft
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleBulkVisibility('archived')}
-                    className="px-3 py-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
+                    className="min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f5f7] cursor-pointer"
                   >
                     Archive
                   </button>
@@ -604,7 +753,7 @@ export function AdminDashboardView({
                       setDeleteTargets(targets);
                       setDeleteMode('catalog');
                     }}
-                    className="px-3 py-1.5 rounded-md bg-[#e5484d] hover:bg-[#f2555a] text-white cursor-pointer"
+                    className="min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-md bg-[#e5484d] hover:bg-[#f2555a] text-white cursor-pointer"
                   >
                     Delete
                   </button>
@@ -612,8 +761,155 @@ export function AdminDashboardView({
               </div>
             )}
 
-            {/* High-density Catalog Table */}
-            <div className="bg-[#14161b] border border-white/[0.08] rounded-xl overflow-hidden">
+            {/* Mobile Full-Fit Catalog Cards */}
+            <div className="md:hidden space-y-2.5">
+              {filteredMovies.length === 0 ? (
+                <div className="bg-[#14161b] border border-white/[0.08] rounded-xl py-10 px-4 text-center text-sm text-[#9ea3ae]">
+                  {manageableMovies.length === 0
+                    ? 'No movies yet. Upload a movie file, scan a Drive folder, or paste a watch / TeraBox link.'
+                    : 'No movies match your current filters.'}
+                </div>
+              ) : (
+                filteredMovies.map((movie) => {
+                  const sourceKind = getMovieSourceKind(movie);
+                  const isPublished = movie.visibility === 'published';
+                  const isBusy = togglingId === movie.id;
+                  return (
+                    <div
+                      key={movie.id}
+                      className={`bg-[#14161b] border rounded-xl p-3.5 space-y-3 transition-colors ${
+                        selectedIds.has(movie.id)
+                          ? 'border-[#e5484d]/55 bg-[#18151a]'
+                          : 'border-white/[0.08]'
+                      }`}
+                    >
+                      {/* Header row: checkbox + title + publish toggle */}
+                      <div className="flex items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(movie.id)}
+                          onChange={() => toggleSelect(movie.id)}
+                          className="w-4 h-4 mt-1 accent-[#e5484d] shrink-0"
+                          aria-label={`Select ${movie.title}`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-[#f4f5f7] leading-snug line-clamp-2">
+                            {movie.title}
+                          </p>
+                          <p className="text-[11px] text-[#9ea3ae] mt-0.5 truncate">
+                            {movie.releaseYear} · {movie.genre} ·{' '}
+                            <span
+                              className={
+                                sourceKind === 'drive'
+                                  ? 'text-[#d6d9e0]'
+                                  : sourceKind === 'terabox'
+                                  ? 'text-[#7db4ff]'
+                                  : 'text-[#c7cbd3]'
+                              }
+                            >
+                              {getMovieSourceLabel(sourceKind)}
+                            </span>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleTogglePublish(movie)}
+                          className={`inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                            isPublished
+                              ? 'bg-[#46a758]/15 border-[#46a758]/35 text-[#7bd389]'
+                              : 'bg-white/[0.06] border-white/[0.12] text-[#d6d9e0]'
+                          }`}
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : isPublished ? (
+                            <Eye className="w-3 h-3" />
+                          ) : (
+                            <EyeOff className="w-3 h-3" />
+                          )}
+                          {isPublished
+                            ? 'Live'
+                            : movie.visibility === 'archived'
+                            ? 'Archived'
+                            : 'Draft'}
+                        </button>
+                      </div>
+
+                      {/* Metadata row */}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-[#6c727f] pl-6">
+                        <span className="truncate max-w-[140px] font-sans text-[#9ea3ae]">
+                          {movie.driveFolderName || 'My Drive'}
+                        </span>
+                        {movie.fileSizeBytes > 0 && <span>{formatBytes(movie.fileSizeBytes)}</span>}
+                        {movie.durationSeconds > 0 && (
+                          <span>{formatDuration(movie.durationSeconds)}</span>
+                        )}
+                        <span>{movie.viewCount} views</span>
+                      </div>
+
+                      {/* Full-fit touch action bar */}
+                      <div className="grid grid-cols-5 gap-1.5 pt-2 border-t border-white/[0.06]">
+                        <button
+                          type="button"
+                          onClick={() => onWatch(movie)}
+                          className="flex flex-col items-center justify-center gap-0.5 min-h-[42px] rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-[#f4f5f7] text-[10px] font-medium cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5 text-[#e5484d]" />
+                          Play
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleFeatured(movie)}
+                          className={`flex flex-col items-center justify-center gap-0.5 min-h-[42px] rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-[10px] font-medium cursor-pointer ${
+                            movie.featured ? 'text-[#e6a23c]' : 'text-[#9ea3ae]'
+                          }`}
+                        >
+                          <Star className={`w-3.5 h-3.5 ${movie.featured ? 'fill-current' : ''}`} />
+                          {movie.featured ? 'Hero' : 'Star'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onEdit(movie)}
+                          className="flex flex-col items-center justify-center gap-0.5 min-h-[42px] rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-[#c7cbd3] text-[10px] font-medium cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                        <a
+                          href={
+                            movie.driveWebViewLink ||
+                            `https://drive.google.com/file/d/${encodeURIComponent(
+                              movie.driveFileId
+                            )}/view`
+                          }
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex flex-col items-center justify-center gap-0.5 min-h-[42px] rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-[#c7cbd3] text-[10px] font-medium"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Open
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteTargets([movie]);
+                            setDeleteMode('catalog');
+                          }}
+                          className="flex flex-col items-center justify-center gap-0.5 min-h-[42px] rounded-lg bg-[#e5484d]/10 hover:bg-[#e5484d]/20 text-[#ff9da0] text-[10px] font-medium cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop High-density Catalog Table */}
+            <div className="hidden md:block bg-[#14161b] border border-white/[0.08] rounded-xl overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -631,8 +927,8 @@ export function AdminDashboardView({
                         />
                       </th>
                       <th className="py-3 px-3">Title</th>
-                      <th className="py-3 px-3">Folder</th>
-                      <th className="py-3 px-3">Visibility</th>
+                      <th className="py-3 px-3">Source</th>
+                      <th className="py-3 px-3">Publishing</th>
                       <th className="py-3 px-3 text-right">Size</th>
                       <th className="py-3 px-3 text-right">Duration</th>
                       <th className="py-3 px-3 text-right">Views</th>
@@ -644,116 +940,164 @@ export function AdminDashboardView({
                       <tr>
                         <td colSpan={8} className="py-12 text-center text-sm text-[#9ea3ae]">
                           {manageableMovies.length === 0
-                            ? 'No movies yet. Upload a movie file or scan a Drive folder.'
+                            ? 'No movies yet. Upload a movie file, scan a Drive folder, or paste a watch / TeraBox link.'
                             : 'No movies match your current filters.'}
                         </td>
                       </tr>
                     ) : (
-                      filteredMovies.map((movie) => (
-                        <tr key={movie.id} className="hover:bg-white/[0.03] transition-colors h-12">
-                          <td className="py-2.5 pl-4 pr-2">
-                            <input
-                              type="checkbox"
-                              checked={selectedIds.has(movie.id)}
-                              onChange={() => toggleSelect(movie.id)}
-                              className="accent-[#e5484d]"
-                              aria-label={`Select ${movie.title}`}
-                            />
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="min-w-0 max-w-[260px]">
-                              <div className="font-medium text-[#f4f5f7] truncate">
-                                {movie.title}
+                      filteredMovies.map((movie) => {
+                        const sourceKind = getMovieSourceKind(movie);
+                        const isPublished = movie.visibility === 'published';
+                        const isBusy = togglingId === movie.id;
+                        return (
+                          <tr
+                            key={movie.id}
+                            className="hover:bg-white/[0.03] transition-colors h-12"
+                          >
+                            <td className="py-2.5 pl-4 pr-2">
+                              <input
+                                type="checkbox"
+                                checked={selectedIds.has(movie.id)}
+                                onChange={() => toggleSelect(movie.id)}
+                                className="accent-[#e5484d]"
+                                aria-label={`Select ${movie.title}`}
+                              />
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="min-w-0 max-w-[260px]">
+                                <div className="font-medium text-[#f4f5f7] truncate">
+                                  {movie.title}
+                                </div>
+                                <div className="text-xs text-[#6c727f] truncate tabular-nums">
+                                  {movie.releaseYear} · {movie.genre} ·{' '}
+                                  {movie.driveFolderName || 'My Drive'}
+                                </div>
                               </div>
-                              <div className="text-xs text-[#6c727f] truncate tabular-nums">
-                                {movie.releaseYear} · {movie.genre} · {movie.rating}
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-xs text-[#9ea3ae] max-w-[140px] truncate">
-                            {movie.driveFolderName || 'My Drive'}
-                          </td>
-                          <td className="py-2.5 px-3 text-xs capitalize">
-                            <span
-                              className={
-                                movie.visibility === 'published'
-                                  ? 'text-[#46a758]'
-                                  : movie.visibility === 'draft'
-                                  ? 'text-[#e6a23c]'
-                                  : 'text-[#9ea3ae]'
-                              }
-                            >
-                              {movie.visibility}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#9ea3ae] whitespace-nowrap">
-                            {movie.fileSizeBytes > 0 ? formatBytes(movie.fileSizeBytes) : '—'}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#9ea3ae] whitespace-nowrap">
-                            {movie.durationSeconds > 0 ? formatDuration(movie.durationSeconds) : '—'}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#f4f5f7]">
-                            {movie.viewCount}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            <div className="flex items-center justify-end gap-1">
-                              <button
-                                type="button"
-                                onClick={() => onWatch(movie)}
-                                className="p-1.5 text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.06] rounded cursor-pointer"
-                                title="Play"
-                              >
-                                <Play className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleFeatured(movie)}
-                                className={`p-1.5 rounded hover:bg-white/[0.06] cursor-pointer ${
-                                  movie.featured
-                                    ? 'text-[#e6a23c]'
-                                    : 'text-[#6c727f] hover:text-[#f4f5f7]'
-                                }`}
-                                title={movie.featured ? 'Unfeature' : 'Feature on Home'}
-                              >
-                                <Star className={`w-4 h-4 ${movie.featured ? 'fill-current' : ''}`} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onEdit(movie)}
-                                className="p-1.5 text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.06] rounded cursor-pointer"
-                                title="Edit metadata"
-                              >
-                                <Pencil className="w-4 h-4" />
-                              </button>
-                              <a
-                                href={
-                                  movie.driveWebViewLink ||
-                                  `https://drive.google.com/file/d/${encodeURIComponent(
-                                    movie.driveFileId
-                                  )}/view`
+                            </td>
+                            <td className="py-2.5 px-3 text-xs whitespace-nowrap">
+                              <span
+                                className={
+                                  sourceKind === 'drive'
+                                    ? 'text-[#c7cbd3]'
+                                    : sourceKind === 'terabox'
+                                    ? 'text-[#7db4ff]'
+                                    : 'text-[#9ea3ae]'
                                 }
-                                target="_blank"
-                                rel="noreferrer"
-                                className="p-1.5 text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.06] rounded"
-                                title={isExternalLinkMovie(movie) ? 'Open watch link' : 'Open in Drive'}
                               >
-                                <ExternalLink className="w-4 h-4" />
-                              </a>
+                                {getMovieSourceLabel(sourceKind)}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-xs whitespace-nowrap">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setDeleteTargets([movie]);
-                                  setDeleteMode('catalog');
-                                }}
-                                className="p-1.5 text-[#9ea3ae] hover:text-[#e5484d] hover:bg-white/[0.06] rounded cursor-pointer"
-                                title="Delete"
+                                disabled={isBusy}
+                                onClick={() => void handleTogglePublish(movie)}
+                                title={
+                                  isPublished
+                                    ? sourceKind === 'drive'
+                                      ? 'Unpublish (hide from app & remove public Drive access)'
+                                      : 'Unpublish (hide from public page)'
+                                    : sourceKind === 'drive'
+                                    ? 'Publish (share on Drive & show in app)'
+                                    : 'Publish to public page'
+                                }
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                                  isPublished
+                                    ? 'bg-[#46a758]/15 border-[#46a758]/35 text-[#7bd389] hover:bg-[#46a758]/25'
+                                    : 'bg-white/[0.05] border-white/[0.1] text-[#d6d9e0] hover:bg-white/[0.1]'
+                                }`}
                               >
-                                <Trash2 className="w-4 h-4" />
+                                {isBusy ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : isPublished ? (
+                                  <Eye className="w-3 h-3" />
+                                ) : (
+                                  <EyeOff className="w-3 h-3" />
+                                )}
+                                {isPublished ? 'Published' : movie.visibility === 'archived' ? 'Archived' : 'Draft'}
                               </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#9ea3ae] whitespace-nowrap">
+                              {movie.fileSizeBytes > 0 ? formatBytes(movie.fileSizeBytes) : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#9ea3ae] whitespace-nowrap">
+                              {movie.durationSeconds > 0
+                                ? formatDuration(movie.durationSeconds)
+                                : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-xs tabular-nums text-[#f4f5f7]">
+                              {movie.viewCount}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="flex items-center justify-end gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => onWatch(movie)}
+                                  className="p-1.5 text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.06] rounded cursor-pointer"
+                                  title="Play"
+                                >
+                                  <Play className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleFeatured(movie)}
+                                  className={`p-1.5 rounded hover:bg-white/[0.06] cursor-pointer ${
+                                    movie.featured
+                                      ? 'text-[#e6a23c]'
+                                      : 'text-[#6c727f] hover:text-[#f4f5f7]'
+                                  }`}
+                                  title={movie.featured ? 'Unfeature' : 'Feature on Home'}
+                                >
+                                  <Star
+                                    className={`w-4 h-4 ${movie.featured ? 'fill-current' : ''}`}
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onEdit(movie)}
+                                  className="p-1.5 text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.06] rounded cursor-pointer"
+                                  title="Edit metadata"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                                <a
+                                  href={
+                                    movie.driveWebViewLink ||
+                                    `https://drive.google.com/file/d/${encodeURIComponent(
+                                      movie.driveFileId
+                                    )}/view`
+                                  }
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="p-1.5 text-[#9ea3ae] hover:text-[#f4f5f7] hover:bg-white/[0.06] rounded"
+                                  title={
+                                    isExternalLinkMovie(movie)
+                                      ? 'Open watch link'
+                                      : 'Open in Drive'
+                                  }
+                                >
+                                  <ExternalLink className="w-4 h-4" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteTargets([movie]);
+                                    setDeleteMode('catalog');
+                                  }}
+                                  className="p-1.5 text-[#9ea3ae] hover:text-[#e5484d] hover:bg-white/[0.06] rounded cursor-pointer"
+                                  title={
+                                    sourceKind === 'drive'
+                                      ? 'Unpublish / Delete from App or Drive'
+                                      : 'Delete published link'
+                                  }
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -783,6 +1127,7 @@ export function AdminDashboardView({
             onChanged={onRefreshAll}
             onNotify={onNotify}
             onAuthExpired={onAuthExpired}
+            onUploadToFolder={onUploadToFolder}
             onSetDefaultFolder={
               isAdmin
                 ? async (folder) => {
@@ -806,7 +1151,7 @@ export function AdminDashboardView({
 
         {tab === 'team' && isAdmin && (
           <div className="bg-[#14161b] border border-white/[0.08] rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-white/[0.08]">
+            <div className="px-4 sm:px-6 py-4 border-b border-white/[0.08]">
               <h2 className="font-display text-base font-semibold text-[#f4f5f7]">
                 Team &amp; Access Roles
               </h2>
@@ -821,44 +1166,78 @@ export function AdminDashboardView({
                 No registered members found.
               </div>
             ) : (
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-white/[0.08] text-xs font-medium text-[#9ea3ae]">
-                    <th className="py-3 px-6">Member</th>
-                    <th className="py-3 px-4">Email</th>
-                    <th className="py-3 px-6 text-right">Role</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.06] text-sm">
+              <>
+                {/* Mobile member cards */}
+                <div className="md:hidden divide-y divide-white/[0.06]">
                   {usersList.map((member) => (
-                    <tr key={member.uid} className="hover:bg-white/[0.03]">
-                      <td className="py-3 px-6 font-medium text-[#f4f5f7]">
-                        {member.displayName}
-                        {member.uid === user.uid && (
-                          <span className="ml-2 text-xs font-normal text-[#9ea3ae]">· You</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-[#9ea3ae]">{member.email}</td>
-                      <td className="py-3 px-6 text-right">
-                        <select
-                          value={member.role}
-                          disabled={member.uid === user.uid}
-                          onChange={(e) =>
-                            void handleRoleChange(member, e.target.value as UserRole)
-                          }
-                          className="bg-[#0c0d10] border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-[#f4f5f7] capitalize focus:outline-none focus:border-[#e5484d] disabled:opacity-50"
-                        >
-                          {USER_ROLES.map((r) => (
-                            <option key={r} value={r}>
-                              {r.charAt(0).toUpperCase() + r.slice(1)}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
+                    <div key={member.uid} className="p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[#f4f5f7] truncate">
+                          {member.displayName}
+                          {member.uid === user.uid && (
+                            <span className="ml-1.5 text-xs font-normal text-[#9ea3ae]">· You</span>
+                          )}
+                        </p>
+                        <p className="text-xs text-[#9ea3ae] truncate mt-0.5">{member.email}</p>
+                      </div>
+                      <select
+                        value={member.role}
+                        disabled={member.uid === user.uid}
+                        onChange={(e) =>
+                          void handleRoleChange(member, e.target.value as UserRole)
+                        }
+                        className="min-h-[38px] bg-[#0c0d10] border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-[#f4f5f7] capitalize focus:outline-none focus:border-[#e5484d] disabled:opacity-50 shrink-0"
+                      >
+                        {USER_ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {r.charAt(0).toUpperCase() + r.slice(1)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+
+                {/* Desktop table */}
+                <table className="hidden md:table w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-white/[0.08] text-xs font-medium text-[#9ea3ae]">
+                      <th className="py-3 px-6">Member</th>
+                      <th className="py-3 px-4">Email</th>
+                      <th className="py-3 px-6 text-right">Role</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06] text-sm">
+                    {usersList.map((member) => (
+                      <tr key={member.uid} className="hover:bg-white/[0.03]">
+                        <td className="py-3 px-6 font-medium text-[#f4f5f7]">
+                          {member.displayName}
+                          {member.uid === user.uid && (
+                            <span className="ml-2 text-xs font-normal text-[#9ea3ae]">· You</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-[#9ea3ae]">{member.email}</td>
+                        <td className="py-3 px-6 text-right">
+                          <select
+                            value={member.role}
+                            disabled={member.uid === user.uid}
+                            onChange={(e) =>
+                              void handleRoleChange(member, e.target.value as UserRole)
+                            }
+                            className="bg-[#0c0d10] border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-[#f4f5f7] capitalize focus:outline-none focus:border-[#e5484d] disabled:opacity-50"
+                          >
+                            {USER_ROLES.map((r) => (
+                              <option key={r} value={r}>
+                                {r.charAt(0).toUpperCase() + r.slice(1)}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
             )}
           </div>
         )}
@@ -866,7 +1245,7 @@ export function AdminDashboardView({
         {tab === 'settings' && isAdmin && (
           <form
             onSubmit={handleSaveSettings}
-            className="bg-[#14161b] border border-white/[0.08] rounded-xl p-6 md:p-7 space-y-6 max-w-2xl"
+            className="bg-[#14161b] border border-white/[0.08] rounded-xl p-4 sm:p-6 md:p-7 space-y-5 sm:space-y-6 max-w-2xl"
           >
             <div>
               <h2 className="font-display text-lg font-semibold text-[#f4f5f7]">
@@ -887,7 +1266,7 @@ export function AdminDashboardView({
                 maxLength={80}
                 value={libName}
                 onChange={(e) => setLibName(e.target.value)}
-                className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+                className="w-full min-h-[42px] bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
               />
             </div>
 
@@ -895,12 +1274,12 @@ export function AdminDashboardView({
               <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
                 Default Upload Drive Folder
               </label>
-              <div className="flex items-center justify-between gap-3 bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5">
                 <span className="text-sm text-[#f4f5f7] truncate">{defFolderName}</span>
                 <button
                   type="button"
                   onClick={() => setSettingsPickerOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e5484d] hover:text-[#f2555a] whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center sm:justify-start gap-1.5 text-xs font-medium text-[#e5484d] hover:text-[#f2555a] whitespace-nowrap cursor-pointer min-h-[36px] sm:min-h-0"
                 >
                   <FolderOpen className="w-4 h-4" />
                   Choose Folder
@@ -916,16 +1295,16 @@ export function AdminDashboardView({
                 type="text"
                 value={formatsInput}
                 onChange={(e) => setFormatsInput(e.target.value)}
-                className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm font-mono text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
+                className="w-full min-h-[42px] bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm font-mono text-[#f4f5f7] focus:outline-none focus:border-[#e5484d]"
               />
             </div>
 
-            <label className="flex items-center gap-3 cursor-pointer select-none">
+            <label className="flex items-start gap-3 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={autoPublish}
                 onChange={(e) => setAutoPublish(e.target.checked)}
-                className="w-4 h-4 accent-[#e5484d] rounded"
+                className="w-4 h-4 mt-0.5 accent-[#e5484d] rounded shrink-0"
               />
               <span className="text-sm text-[#f4f5f7]">
                 Automatically publish newly uploaded movies
@@ -936,7 +1315,7 @@ export function AdminDashboardView({
               <button
                 type="submit"
                 disabled={savingSettings}
-                className="px-5 py-2.5 text-sm font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 text-sm font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
                 {savingSettings ? 'Saving…' : 'Save Settings'}
               </button>
@@ -960,7 +1339,9 @@ export function AdminDashboardView({
             ? 'Delete Permanently'
             : deleteMode === 'trash'
             ? 'Remove & Trash in Drive'
-            : 'Remove from Catalog'
+            : hasDriveFileTarget
+            ? 'Remove from Catalog'
+            : 'Delete Published Link'
         }
         destructive
         busy={deleting}
@@ -980,10 +1361,13 @@ export function AdminDashboardView({
               className="mt-0.5 accent-[#e5484d]"
             />
             <span>
-              <strong>Remove from catalog only</strong> —{' '}
+              <strong>
+                {hasDriveFileTarget ? 'Remove from catalog only' : 'Delete published link'}
+              </strong>{' '}
+              —{' '}
               {hasDriveFileTarget
                 ? 'keep video file safe in Google Drive'
-                : 'removes this watch link from My TV Drive'}
+                : 'removes this link from My TV Drive immediately'}
             </span>
           </label>
           {hasDriveFileTarget && (

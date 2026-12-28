@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  Clock,
   ExternalLink,
+  Maximize,
+  Maximize2,
+  Minimize,
   Pencil,
   Play,
   Settings2,
   Share2,
+  SlidersHorizontal,
   Star,
 } from 'lucide-react';
 import type { MovieRecord } from '../types';
@@ -18,7 +23,18 @@ import {
 } from '../lib/format';
 import { DriveImage } from './DriveImage';
 import { CinemaVideoPlayer } from './CinemaVideoPlayer';
+import { DriveDedicatedPlayer } from './DriveDedicatedPlayer';
 import { resolveMoviePlayback } from '../lib/watchLink';
+import {
+  cycleFitMode,
+  DEFAULT_SCREEN_ADJUST,
+  getContainerAspectClass,
+  getFitModeLabel,
+  getMediaTransformAndFilter,
+  isScreenAdjustModified,
+  ScreenAdjustPopover,
+  type ScreenAdjustState,
+} from './ScreenFitControls';
 
 interface PublicWatchViewProps {
   movie: MovieRecord;
@@ -45,17 +61,45 @@ export function PublicWatchView({
   onEdit,
   onNotify,
 }: PublicWatchViewProps) {
+  const stageRef = useRef<HTMLDivElement>(null);
   const [selectedQuality, setSelectedQuality] = useState<string>('Auto');
   const [expandedDesc, setExpandedDesc] = useState(false);
   const [copied, setCopied] = useState(false);
   const [modeOverride, setModeOverride] = useState<'auto' | 'direct' | 'embed'>('auto');
+  const [screenAdjust, setScreenAdjust] = useState<ScreenAdjustState>(DEFAULT_SCREEN_ADJUST);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [isStageFullscreen, setIsStageFullscreen] = useState(false);
+  const [detectedDuration, setDetectedDuration] = useState<number>(0);
+  const [teraboxTryEmbed, setTeraboxTryEmbed] = useState(false);
 
   useEffect(() => {
     setSelectedQuality('Auto');
     setExpandedDesc(false);
     setCopied(false);
     setModeOverride('auto');
+    setScreenAdjust(DEFAULT_SCREEN_ADJUST);
+    setAdjustOpen(false);
+    setDetectedDuration(0);
+    setTeraboxTryEmbed(false);
   }, [movie.id]);
+
+  useEffect(() => {
+    const onFs = () => setIsStageFullscreen(document.fullscreenElement === stageRef.current);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  const toggleStageFullscreen = () => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement === el) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void el.requestFullscreen?.().catch(() => {});
+    }
+  };
+
+  const displayDuration = movie.durationSeconds > 0 ? movie.durationSeconds : detectedDuration;
 
   const qualityTiers = getAvailableQualityTiers(movie.maxQuality);
   const playback = resolveMoviePlayback(movie);
@@ -65,7 +109,8 @@ export function PublicWatchView({
       : modeOverride === 'embed' &&
         playback.kind !== 'drive' &&
         playback.kind !== 'youtube' &&
-        playback.kind !== 'vimeo'
+        playback.kind !== 'vimeo' &&
+        playback.kind !== 'terabox'
       ? 'embed'
       : playback.kind;
   const previewUrl =
@@ -75,11 +120,22 @@ export function PublicWatchView({
     playback.mimeType !== 'video/external-link' &&
     playback.mimeType !== 'video/redirect' &&
     playback.mimeType !== 'video/google-drive' &&
+    playback.mimeType !== 'video/terabox' &&
     playback.mimeType !== 'video/youtube' &&
     playback.mimeType !== 'video/vimeo'
       ? playback.mimeType
       : 'video/mp4';
   const driveOpenUrl = playback.originalUrl;
+  const teraboxHasEmbed =
+    activeKind === 'terabox' && playback.playerUrl.includes('/sharing/embed');
+  const extractDriveIdFromUrl = (url: string): string | null => {
+    const match = url.match(/\/file\/d\/([a-zA-Z0-9_-]{10,128})/);
+    return match ? match[1] : null;
+  };
+  const resolvedDriveId =
+    activeKind === 'drive'
+      ? extractDriveIdFromUrl(playback.playerUrl) || movie.driveFileId
+      : movie.driveFileId;
 
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}${window.location.pathname}?watch=${encodeURIComponent(
@@ -109,78 +165,198 @@ export function PublicWatchView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         {/* Main Watch Column (YouTube style) */}
         <div className="lg:col-span-8 space-y-4">
-          <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-white/[0.08]">
-            {activeKind === 'redirect' ? (
-              <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#0c0d10]">
-                <DriveImage
-                  driveFileId={movie.posterDriveFileId || movie.driveFileId}
-                  posterUrl={movie.posterUrl}
-                  alt={movie.title}
-                  seed={movie.driveFileId || movie.title}
-                  token={token}
-                  className="absolute inset-0 w-full h-full object-cover opacity-40"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d10] via-[#0c0d10]/70 to-[#0c0d10]/50" />
-                <div className="relative z-10 space-y-4 max-w-md">
-                  <h2 className="font-display text-lg sm:text-xl font-bold text-[#f4f5f7] text-balance">
-                    {movie.title}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-[#c7cbd3]">
-                    Watch this video on its original page &amp; player in a new tab.
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                    <a
-                      href={driveOpenUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors shadow-lg"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      Open Original Page &amp; Player
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => setModeOverride('direct')}
-                      className="px-4 py-3 text-xs font-medium bg-white/10 hover:bg-white/15 text-[#f4f5f7] rounded-lg transition-colors cursor-pointer"
-                    >
-                      Try In-App Player
-                    </button>
+          {activeKind === 'drive' ? (
+            <DriveDedicatedPlayer
+              driveFileId={resolvedDriveId}
+              title={movie.title}
+              originalUrl={driveOpenUrl}
+              posterUrl={movie.posterUrl || undefined}
+              maxQuality={movie.maxQuality}
+              screenAdjust={screenAdjust}
+              onScreenAdjustChange={setScreenAdjust}
+              onDurationDetected={(sec) => {
+                if (sec > 0) setDetectedDuration(sec);
+              }}
+              onNotify={onNotify}
+            />
+          ) : (
+            <div
+              ref={stageRef}
+              className={`relative w-full ${getContainerAspectClass(
+                screenAdjust.aspectRatio,
+                isStageFullscreen
+              )} bg-black rounded-xl overflow-hidden border border-white/[0.08]`}
+            >
+              {activeKind === 'redirect' ? (
+                <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#0c0d10]">
+                  <DriveImage
+                    driveFileId={movie.posterDriveFileId || movie.driveFileId}
+                    posterUrl={movie.posterUrl}
+                    alt={movie.title}
+                    seed={movie.driveFileId || movie.title}
+                    token={token}
+                    className="absolute inset-0 w-full h-full object-cover opacity-40"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d10] via-[#0c0d10]/70 to-[#0c0d10]/50" />
+                  <div className="relative z-10 space-y-4 max-w-md">
+                    <h2 className="font-display text-lg sm:text-xl font-bold text-[#f4f5f7] text-balance">
+                      {movie.title}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#c7cbd3]">
+                      Watch this video on its original page &amp; player in a new tab.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                      <a
+                        href={driveOpenUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors shadow-lg"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        Open Original Page &amp; Player
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setModeOverride('direct')}
+                        className="px-4 py-3 text-xs font-medium bg-white/10 hover:bg-white/15 text-[#f4f5f7] rounded-lg transition-colors cursor-pointer"
+                      >
+                        Try In-App Player
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : activeKind === 'direct' ? (
-              <CinemaVideoPlayer
-                src={previewUrl}
-                mimeType={directMime}
-                poster={movie.posterUrl || undefined}
-                title={movie.title}
-                originalUrl={driveOpenUrl}
-                onSwitchToEmbed={
-                  playback.kind !== 'drive' &&
-                  playback.kind !== 'youtube' &&
-                  playback.kind !== 'vimeo'
-                    ? () => setModeOverride('embed')
-                    : undefined
-                }
-              />
-            ) : (
-              <iframe
-                key={previewUrl}
-                src={previewUrl}
-                title={movie.title}
-                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                allowFullScreen
-                referrerPolicy={
-                  activeKind === 'youtube' || activeKind === 'vimeo'
-                    ? 'strict-origin-when-cross-origin'
-                    : activeKind === 'drive'
-                    ? 'no-referrer-when-downgrade'
-                    : 'no-referrer'
-                }
-                className="w-full h-full border-0"
-              />
-            )}
-          </div>
+              ) : activeKind === 'terabox' ? (
+                teraboxTryEmbed && teraboxHasEmbed ? (
+                  <div className="relative w-full h-full bg-black overflow-hidden">
+                    <iframe
+                      key={playback.playerUrl}
+                      src={playback.playerUrl}
+                      title={movie.title}
+                      allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                      allowFullScreen
+                      referrerPolicy="no-referrer"
+                      style={getMediaTransformAndFilter(screenAdjust, true)}
+                      className="w-full h-full border-0"
+                    />
+                    <div className="absolute top-3 right-3 z-10 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTeraboxTryEmbed(false)}
+                        className="px-2.5 py-1.5 text-[11px] font-medium bg-black/75 hover:bg-black text-white rounded-lg border border-white/15 cursor-pointer"
+                      >
+                        Watch Card
+                      </button>
+                      <a
+                        href={driveOpenUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Open in TeraBox
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#0c0d10]">
+                    <DriveImage
+                      driveFileId={movie.posterDriveFileId || movie.driveFileId}
+                      posterUrl={movie.posterUrl}
+                      alt={movie.title}
+                      seed={movie.driveFileId || movie.title}
+                      token={token}
+                      className="absolute inset-0 w-full h-full object-cover opacity-40"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d10] via-[#0c0d10]/70 to-[#0c0d10]/50" />
+                    <div className="relative z-10 space-y-4 max-w-md">
+                      <h2 className="font-display text-lg sm:text-xl font-bold text-[#f4f5f7] text-balance">
+                        {movie.title}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#c7cbd3]">
+                        Open directly in TeraBox for smooth playback, or try the in-app embed
+                        player below.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <a
+                          href={driveOpenUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors shadow-lg"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          Open &amp; Play in TeraBox
+                        </a>
+                        {teraboxHasEmbed && (
+                          <button
+                            type="button"
+                            onClick={() => setTeraboxTryEmbed(true)}
+                            className="inline-flex items-center gap-1.5 px-4 py-3 text-xs font-medium bg-white/10 hover:bg-white/15 text-[#f4f5f7] rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            Try TeraBox Embed
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#9ea3ae]">
+                        Some networks block embedded TeraBox frames — use Open &amp; Play in
+                        TeraBox if the embed stays blank.
+                      </p>
+                    </div>
+                  </div>
+                )
+              ) : activeKind === 'direct' ? (
+                <CinemaVideoPlayer
+                  src={previewUrl}
+                  mimeType={directMime}
+                  poster={movie.posterUrl || undefined}
+                  title={movie.title}
+                  originalUrl={driveOpenUrl}
+                  screenAdjust={screenAdjust}
+                  onScreenAdjustChange={setScreenAdjust}
+                  onDurationDetected={(sec) => {
+                    if (sec > 0) setDetectedDuration(sec);
+                  }}
+                  onSwitchToEmbed={
+                    playback.kind !== 'drive' &&
+                    playback.kind !== 'youtube' &&
+                    playback.kind !== 'vimeo' &&
+                    playback.kind !== 'terabox'
+                      ? () => setModeOverride('embed')
+                      : undefined
+                  }
+                />
+              ) : (
+                <div className="w-full h-full bg-black overflow-hidden">
+                  <iframe
+                    key={previewUrl}
+                    src={previewUrl}
+                    title={movie.title}
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                    allowFullScreen
+                    referrerPolicy={
+                      activeKind === 'youtube' || activeKind === 'vimeo'
+                        ? 'strict-origin-when-cross-origin'
+                        : 'no-referrer'
+                    }
+                    style={getMediaTransformAndFilter(screenAdjust, true)}
+                    className="w-full h-full border-0"
+                  />
+                </div>
+              )}
+
+              {isStageFullscreen && activeKind !== 'direct' && (
+                <button
+                  type="button"
+                  onClick={toggleStageFullscreen}
+                  aria-label="Exit fullscreen"
+                  className="fixed top-4 right-4 z-50 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-black/75 hover:bg-black/90 text-white text-xs font-medium border border-white/15 cursor-pointer"
+                >
+                  <Minimize className="w-4 h-4" />
+                  Exit Fullscreen
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Title & Action Bar */}
           <div className="space-y-3">
@@ -205,6 +381,74 @@ export function PublicWatchView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {/* Screen Fit cycle button (shown here for non-Drive players; Drive player has its own control bar) */}
+                {activeKind !== 'redirect' && activeKind !== 'drive' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScreenAdjust((prev) => ({
+                        ...prev,
+                        fitMode: cycleFitMode(prev.fitMode),
+                      }))
+                    }
+                    title="Cycle screen fit (Fit / Fill / Stretch / 125% / 150%)"
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer border ${
+                      screenAdjust.fitMode !== 'contain'
+                        ? 'bg-[#e5484d]/20 border-[#e5484d]/45 text-white'
+                        : 'bg-[#1b1e25] hover:bg-[#272b35] border-white/[0.08] text-[#f4f5f7]'
+                    }`}
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    {getFitModeLabel(screenAdjust.fitMode)}
+                  </button>
+                )}
+
+                {/* Screen Fit & Picture Adjustment popover */}
+                {activeKind !== 'redirect' && activeKind !== 'drive' && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setAdjustOpen((p) => !p)}
+                      aria-expanded={adjustOpen}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer border ${
+                        adjustOpen || isScreenAdjustModified(screenAdjust)
+                          ? 'bg-[#e5484d]/20 border-[#e5484d]/45 text-white'
+                          : 'bg-[#1b1e25] hover:bg-[#272b35] border-white/[0.08] text-[#f4f5f7]'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      Screen
+                    </button>
+                    {adjustOpen && (
+                      <ScreenAdjustPopover
+                        state={screenAdjust}
+                        onChange={setScreenAdjust}
+                        onClose={() => setAdjustOpen(false)}
+                        placement="down"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* Fullscreen wrapper button for Embed/TeraBox players to preserve screen fit & filters */}
+                {activeKind !== 'direct' &&
+                  activeKind !== 'redirect' &&
+                  activeKind !== 'drive' && (
+                    <button
+                      type="button"
+                      onClick={toggleStageFullscreen}
+                      title="Fullscreen with screen fit & adjustments"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      {isStageFullscreen ? (
+                        <Minimize className="w-3.5 h-3.5" />
+                      ) : (
+                        <Maximize className="w-3.5 h-3.5" />
+                      )}
+                      Full
+                    </button>
+                  )}
+
                 {/* Quality Selector reflecting full-quality upload down to 360p */}
                 <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#1b1e25] border border-white/[0.08] text-xs text-[#f4f5f7]">
                   <Settings2 className="w-3.5 h-3.5 text-[#9ea3ae]" />
@@ -265,7 +509,8 @@ export function PublicWatchView({
 
                 {playback.kind !== 'drive' &&
                   playback.kind !== 'youtube' &&
-                  playback.kind !== 'vimeo' && (
+                  playback.kind !== 'vimeo' &&
+                  playback.kind !== 'terabox' && (
                     <button
                       type="button"
                       onClick={() =>
@@ -277,15 +522,17 @@ export function PublicWatchView({
                     </button>
                   )}
 
-                <a
-                  href={driveOpenUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  {playback.kind === 'drive' ? 'Drive' : 'Open Link'}
-                </a>
+                {playback.kind !== 'drive' && (
+                  <a
+                    href={driveOpenUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    {playback.kind === 'terabox' ? 'Open TeraBox' : 'Open Link'}
+                  </a>
+                )}
 
                 {canEdit && onEdit && (
                   <button
@@ -307,6 +554,15 @@ export function PublicWatchView({
               <span>{movie.viewCount} views</span>
               <span aria-hidden="true">·</span>
               <span>{movie.releaseYear}</span>
+              {displayDuration > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-mono">
+                    <Clock className="w-3 h-3 text-[#9ea3ae]" />
+                    {formatDuration(displayDuration)}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span>
                 Source: {movie.maxQuality || 'Full Quality'}
@@ -345,7 +601,9 @@ export function PublicWatchView({
 
             <p className="text-xs text-[#6c727f] pt-1">
               {playback.kind === 'drive'
-                ? `Adaptive playback automatically supports qualities from ${qualityTiers[0]} down to 360p via Google Drive. Use the player gear menu to select a specific resolution.`
+                ? `Dedicated Google Drive player: switch between Drive Adaptive (${qualityTiers[0]}–360p) and Direct Stream with Chrome-style speed/seek/brightness controls anytime.`
+                : playback.kind === 'terabox'
+                ? 'Hosted on TeraBox. Use "Open & Play in TeraBox" for reliable playback, or try the embedded player option above.'
                 : `Hosted via ${playback.label}. If embedded playback is blocked by the host, use "Open Link" above to watch directly.`}
             </p>
           </div>

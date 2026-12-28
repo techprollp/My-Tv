@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Loader2,
   Maximize,
+  Maximize2,
   Minimize,
   Pause,
   PictureInPicture2,
@@ -11,10 +12,21 @@ import {
   RotateCcw,
   RotateCw,
   Settings,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { formatDuration } from '../lib/format';
+import {
+  cycleFitMode,
+  DEFAULT_SCREEN_ADJUST,
+  getFitModeLabel,
+  getMediaTransformAndFilter,
+  getVideoObjectFitClass,
+  isScreenAdjustModified,
+  ScreenAdjustPopover,
+  type ScreenAdjustState,
+} from './ScreenFitControls';
 
 interface CinemaVideoPlayerProps {
   src: string;
@@ -22,6 +34,9 @@ interface CinemaVideoPlayerProps {
   poster?: string;
   title: string;
   originalUrl?: string;
+  screenAdjust?: ScreenAdjustState;
+  onScreenAdjustChange?: (next: ScreenAdjustState) => void;
+  onDurationDetected?: (seconds: number) => void;
   onSwitchToEmbed?: () => void;
 }
 
@@ -33,6 +48,9 @@ export function CinemaVideoPlayer({
   poster,
   title,
   originalUrl,
+  screenAdjust,
+  onScreenAdjustChange,
+  onDurationDetected,
   onSwitchToEmbed,
 }: CinemaVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -50,8 +68,17 @@ export function CinemaVideoPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [internalAdjust, setInternalAdjust] = useState<ScreenAdjustState>(DEFAULT_SCREEN_ADJUST);
   const [useNativeControls, setUseNativeControls] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const activeAdjust = screenAdjust ?? internalAdjust;
+  const setActiveAdjust = (next: ScreenAdjustState) => {
+    if (onScreenAdjustChange) onScreenAdjustChange(next);
+    else setInternalAdjust(next);
+  };
+  const anyMenuOpen = settingsOpen || adjustOpen;
 
   // Reset state whenever source changes
   useEffect(() => {
@@ -62,6 +89,7 @@ export function CinemaVideoPlayer({
     setBufferedEnd(0);
     setErrorMsg(null);
     setSettingsOpen(false);
+    setAdjustOpen(false);
     setControlsVisible(true);
   }, [src, mimeType]);
 
@@ -78,15 +106,15 @@ export function CinemaVideoPlayer({
   const scheduleHideControls = useCallback(() => {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     setControlsVisible(true);
-    if (playing && !settingsOpen) {
+    if (playing && !anyMenuOpen) {
       hideTimerRef.current = window.setTimeout(() => {
         setControlsVisible(false);
       }, 2800);
     }
-  }, [playing, settingsOpen]);
+  }, [playing, anyMenuOpen]);
 
   useEffect(() => {
-    if (!playing || settingsOpen) {
+    if (!playing || anyMenuOpen) {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
       setControlsVisible(true);
     } else {
@@ -95,7 +123,7 @@ export function CinemaVideoPlayer({
     return () => {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     };
-  }, [playing, settingsOpen, scheduleHideControls]);
+  }, [playing, anyMenuOpen, scheduleHideControls]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -259,7 +287,7 @@ export function CinemaVideoPlayer({
       onKeyDown={handleKeyDown}
       onMouseMove={scheduleHideControls}
       onMouseLeave={() => {
-        if (playing && !settingsOpen) setControlsVisible(false);
+        if (playing && !anyMenuOpen) setControlsVisible(false);
       }}
       className="relative w-full h-full bg-black select-none group focus:outline-none overflow-hidden"
       aria-label={`Video player: ${title}`}
@@ -272,7 +300,14 @@ export function CinemaVideoPlayer({
         preload="metadata"
         controls={useNativeControls}
         onClick={() => {
-          if (!useNativeControls) togglePlay();
+          if (!useNativeControls) {
+            if (anyMenuOpen) {
+              setSettingsOpen(false);
+              setAdjustOpen(false);
+            } else {
+              togglePlay();
+            }
+          }
         }}
         onDoubleClick={() => {
           if (!useNativeControls) toggleFullscreen();
@@ -287,7 +322,10 @@ export function CinemaVideoPlayer({
         onCanPlay={() => setWaiting(false)}
         onLoadedMetadata={(e) => {
           const v = e.currentTarget;
-          if (Number.isFinite(v.duration)) setDuration(v.duration);
+          if (Number.isFinite(v.duration) && v.duration > 0) {
+            setDuration(v.duration);
+            onDurationDetected?.(Math.round(v.duration));
+          }
           setErrorMsg(null);
         }}
         onTimeUpdate={(e) => {
@@ -302,7 +340,8 @@ export function CinemaVideoPlayer({
             'This link could not play directly in the built-in video player. The host may return a webpage instead of a direct video stream, or use an unsupported codec.'
           );
         }}
-        className="w-full h-full object-contain bg-black cursor-pointer"
+        style={getMediaTransformAndFilter(activeAdjust, false)}
+        className={`w-full h-full ${getVideoObjectFitClass(activeAdjust.fitMode)} bg-black cursor-pointer`}
       >
         {safeMime && <source src={src} type={safeMime} />}
         <source src={src} />
@@ -469,10 +508,61 @@ export function CinemaVideoPlayer({
             </div>
 
             <div className="flex items-center gap-1 shrink-0 relative">
+              {/* Quick Screen Fit cycle button */}
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveAdjust({
+                    ...activeAdjust,
+                    fitMode: cycleFitMode(activeAdjust.fitMode),
+                  })
+                }
+                aria-label={`Screen fit: ${getFitModeLabel(activeAdjust.fitMode)}`}
+                title="Cycle screen fit (Fit / Fill / Stretch / 125% / 150%)"
+                className={`inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-md cursor-pointer transition-colors ${
+                  activeAdjust.fitMode !== 'contain'
+                    ? 'bg-[#e5484d]/30 text-white'
+                    : 'text-white/90 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span className="hidden xs:inline sm:inline">{getFitModeLabel(activeAdjust.fitMode)}</span>
+              </button>
+
+              {/* Screen Adjustment popover button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setAdjustOpen((p) => !p);
+                }}
+                aria-label="Screen adjustments"
+                title="Screen fit, aspect ratio, rotation, brightness & contrast"
+                className={`inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-md cursor-pointer transition-colors ${
+                  adjustOpen || isScreenAdjustModified(activeAdjust)
+                    ? 'bg-[#e5484d]/30 text-white'
+                    : 'text-white/90 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+
+              {adjustOpen && (
+                <ScreenAdjustPopover
+                  state={activeAdjust}
+                  onChange={setActiveAdjust}
+                  onClose={() => setAdjustOpen(false)}
+                  placement="up"
+                />
+              )}
+
               {/* Settings / Speed menu */}
               <button
                 type="button"
-                onClick={() => setSettingsOpen((p) => !p)}
+                onClick={() => {
+                  setAdjustOpen(false);
+                  setSettingsOpen((p) => !p);
+                }}
                 aria-label="Playback settings"
                 className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
               >

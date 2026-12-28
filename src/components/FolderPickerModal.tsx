@@ -110,18 +110,20 @@ export function FolderPickerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-xl bg-[#14161b] border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+      <div className="w-full max-w-xl bg-[#14161b] border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08]">
-          <h2 className="font-display text-lg font-semibold text-[#f4f5f7]">{title}</h2>
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/[0.08]">
+          <h2 className="font-display text-base sm:text-lg font-semibold text-[#f4f5f7] truncate pr-2">
+            {title}
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            className="text-[#9ea3ae] hover:text-[#f4f5f7] p-1 cursor-pointer"
+            className="text-[#9ea3ae] hover:text-[#f4f5f7] p-1 cursor-pointer shrink-0"
             aria-label="Close folder picker"
           >
             <X className="w-5 h-5" />
@@ -129,7 +131,7 @@ export function FolderPickerModal({
         </div>
 
         {/* Toolbar */}
-        <div className="px-6 py-3 border-b border-white/[0.06] space-y-3 bg-[#101216]">
+        <div className="px-4 sm:px-6 py-3 border-b border-white/[0.06] space-y-3 bg-[#101216]">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-[#6c727f] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -236,24 +238,24 @@ export function FolderPickerModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-4 px-6 py-4 border-t border-white/[0.08] bg-[#101216]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 px-4 sm:px-6 py-3.5 sm:py-4 border-t border-white/[0.08] bg-[#101216]">
           <div className="text-xs text-[#9ea3ae] truncate">
             Current: <span className="text-[#f4f5f7] font-medium">{currentFolder.name}</span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="min-h-[42px] sm:min-h-0 px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={() => onSelect({ id: currentFolder.id, name: currentFolder.name })}
-              className="px-4 py-2 text-sm font-medium text-white bg-[#e5484d] hover:bg-[#f2555a] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="min-h-[42px] sm:min-h-0 px-4 py-2 text-sm font-medium text-white bg-[#e5484d] hover:bg-[#f2555a] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
-              Select This Folder
+              Select Folder
             </button>
           </div>
         </div>

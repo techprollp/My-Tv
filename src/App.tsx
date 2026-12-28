@@ -100,6 +100,10 @@ function CinemaApp() {
   const [activeMovieId, setActiveMovieId] = useState<string | null>(null);
   const [editingMovie, setEditingMovie] = useState<MovieRecord | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [preferredUploadFolder, setPreferredUploadFolder] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const isAdminSignedIn = Boolean(user && token);
@@ -390,6 +394,7 @@ function CinemaApp() {
       synopsis: string;
       genre: MovieGenre;
       releaseYear: number;
+      durationSeconds?: number;
       rating: MovieRating;
       visibility: MovieVisibility;
       featured: boolean;
@@ -501,6 +506,7 @@ function CinemaApp() {
               user={user}
               token={token}
               settings={settings}
+              initialFolder={preferredUploadFolder}
               onUploadComplete={() => {
                 void refreshAll();
               }}
@@ -520,6 +526,10 @@ function CinemaApp() {
               onChanged={refreshAll}
               onNotify={notify}
               onAuthExpired={handleAuthExpired}
+              onUploadToFolder={(folder) => {
+                setPreferredUploadFolder(folder);
+                setActiveView('upload');
+              }}
             />
           )}
 
@@ -534,7 +544,14 @@ function CinemaApp() {
               onRefreshAll={refreshAll}
               onWatch={(movie) => handleSelectPublicMovie(movie)}
               onEdit={(movie) => setEditingMovie(movie)}
-              onGoUpload={() => setActiveView('upload')}
+              onGoUpload={() => {
+                setPreferredUploadFolder(null);
+                setActiveView('upload');
+              }}
+              onUploadToFolder={(folder) => {
+                setPreferredUploadFolder(folder);
+                setActiveView('upload');
+              }}
               onNotify={notify}
               onAuthExpired={handleAuthExpired}
             />

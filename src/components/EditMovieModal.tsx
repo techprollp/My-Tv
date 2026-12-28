@@ -29,6 +29,7 @@ interface EditMovieModalProps {
       synopsis: string;
       genre: MovieGenre;
       releaseYear: number;
+      durationSeconds: number;
       rating: MovieRating;
       visibility: MovieVisibility;
       featured: boolean;
@@ -56,6 +57,9 @@ export function EditMovieModal({
   const [synopsis, setSynopsis] = useState('');
   const [genre, setGenre] = useState<MovieGenre>('Drama');
   const [releaseYear, setReleaseYear] = useState(new Date().getFullYear());
+  const [durationH, setDurationH] = useState('0');
+  const [durationM, setDurationM] = useState('0');
+  const [durationS, setDurationS] = useState('0');
   const [rating, setRating] = useState<MovieRating>('Unrated');
   const [visibility, setVisibility] = useState<MovieVisibility>('published');
   const [featured, setFeatured] = useState(false);
@@ -76,6 +80,10 @@ export function EditMovieModal({
     setSynopsis(movie.synopsis);
     setGenre(movie.genre);
     setReleaseYear(movie.releaseYear);
+    const totalDur = Math.max(0, Math.round(movie.durationSeconds || 0));
+    setDurationH(String(Math.floor(totalDur / 3600)));
+    setDurationM(String(Math.floor((totalDur % 3600) / 60)));
+    setDurationS(String(totalDur % 60));
     setRating(movie.rating);
     setVisibility(movie.visibility);
     setFeatured(movie.featured);
@@ -91,6 +99,7 @@ export function EditMovieModal({
     } else if (
       movie.mimeType?.startsWith('video/') &&
       movie.mimeType !== 'video/google-drive' &&
+      movie.mimeType !== 'video/terabox' &&
       movie.mimeType !== 'video/youtube' &&
       movie.mimeType !== 'video/vimeo'
     ) {
@@ -124,6 +133,7 @@ export function EditMovieModal({
           check.mimeType.startsWith('video/') &&
           check.mimeType !== 'video/external-link' &&
           check.mimeType !== 'video/google-drive' &&
+          check.mimeType !== 'video/terabox' &&
           check.mimeType !== 'video/youtube' &&
           check.mimeType !== 'video/vimeo'
             ? check.mimeType
@@ -143,11 +153,18 @@ export function EditMovieModal({
       .map((t) => t.trim())
       .filter(Boolean)
       .slice(0, 8);
+    const durationSeconds = Math.min(
+      86400,
+      Math.max(0, parseInt(durationH || '0', 10) || 0) * 3600 +
+        Math.max(0, parseInt(durationM || '0', 10) || 0) * 60 +
+        Math.max(0, parseInt(durationS || '0', 10) || 0)
+    );
     onSave(movie, {
       title: title.trim() || movie.title,
       synopsis: synopsis.trim(),
       genre,
       releaseYear: Number(releaseYear) || new Date().getFullYear(),
+      durationSeconds,
       rating,
       visibility,
       featured,
@@ -163,16 +180,18 @@ export function EditMovieModal({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs"
         role="dialog"
         aria-modal="true"
       >
         <form
           onSubmit={handleSubmit}
-          className="w-full max-w-2xl bg-[#14161b] border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+          className="w-full max-w-2xl bg-[#14161b] border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
         >
-          <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08]">
-            <h2 className="font-display text-lg font-semibold text-[#f4f5f7]">Edit Movie Details</h2>
+          <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/[0.08]">
+            <h2 className="font-display text-base sm:text-lg font-semibold text-[#f4f5f7]">
+              Edit Movie Details
+            </h2>
             <button
               type="button"
               onClick={onClose}
@@ -184,7 +203,7 @@ export function EditMovieModal({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-4 sm:space-y-5">
             <div>
               <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">Title</label>
               <input
@@ -261,6 +280,56 @@ export function EditMovieModal({
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
+                Video Length (Hours / Minutes / Seconds)
+              </label>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={0}
+                    max={24}
+                    value={durationH}
+                    onChange={(e) => setDurationH(e.target.value)}
+                    placeholder="0"
+                    className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 pr-9 text-sm text-[#f4f5f7] tabular-nums focus:outline-none focus:border-[#e5484d]"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-[#6c727f]">
+                    hr
+                  </span>
+                </div>
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    value={durationM}
+                    onChange={(e) => setDurationM(e.target.value)}
+                    placeholder="0"
+                    className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 pr-11 text-sm text-[#f4f5f7] tabular-nums focus:outline-none focus:border-[#e5484d]"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-[#6c727f]">
+                    min
+                  </span>
+                </div>
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    value={durationS}
+                    onChange={(e) => setDurationS(e.target.value)}
+                    placeholder="0"
+                    className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2.5 pr-10 text-sm text-[#f4f5f7] tabular-nums focus:outline-none focus:border-[#e5484d]"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-[#6c727f]">
+                    sec
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -360,19 +429,19 @@ export function EditMovieModal({
             </label>
           </div>
 
-          <div className="flex items-center justify-end gap-3 px-6 py-4 bg-[#101216] border-t border-white/[0.08]">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 bg-[#101216] border-t border-white/[0.08]">
             <button
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-5 py-2 text-sm font-medium text-white bg-[#e5484d] hover:bg-[#f2555a] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-5 py-2 text-sm font-medium text-white bg-[#e5484d] hover:bg-[#f2555a] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
               {saving ? 'Saving…' : 'Save Changes'}
             </button>

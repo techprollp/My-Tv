@@ -63,6 +63,7 @@ export function AddWatchLinkPanel({
   const [showPreview, setShowPreview] = useState(false);
   const [playMode, setPlayMode] = useState<PlayModeOverride>('auto');
   const [directMime, setDirectMime] = useState<string>('video/mp4');
+  const [teraboxTryEmbed, setTeraboxTryEmbed] = useState(false);
 
   const parsed = useMemo(() => {
     if (!watchUrl.trim()) return null;
@@ -73,7 +74,14 @@ export function AddWatchLinkPanel({
     if (!parsed?.valid || !parsed.kind) return null;
     if (playMode === 'redirect') return 'redirect';
     if (playMode === 'direct') return 'direct';
-    if (playMode === 'embed') return parsed.kind === 'drive' || parsed.kind === 'youtube' || parsed.kind === 'vimeo' ? parsed.kind : 'embed';
+    if (playMode === 'embed') {
+      return parsed.kind === 'drive' ||
+        parsed.kind === 'youtube' ||
+        parsed.kind === 'vimeo' ||
+        parsed.kind === 'terabox'
+        ? parsed.kind
+        : 'embed';
+    }
     return parsed.kind;
   }, [parsed, playMode]);
 
@@ -156,7 +164,18 @@ export function AddWatchLinkPanel({
           ? check.driveFileId
           : generateExternalMovieFileId();
 
-      const folderLabel = check.kind === 'drive' ? 'Google Drive Link' : 'Online Link';
+      const folderLabel =
+        check.kind === 'drive'
+          ? 'Google Drive Link'
+          : check.kind === 'terabox'
+          ? 'TeraBox Link'
+          : 'Online Link';
+      const folderId =
+        check.kind === 'drive'
+          ? 'drive-link'
+          : check.kind === 'terabox'
+          ? 'terabox-link'
+          : 'online-link';
       const posterToSave = posterUrl.trim() || check.posterUrl || undefined;
 
       await createMovieRecord({
@@ -169,7 +188,7 @@ export function AddWatchLinkPanel({
         visibility,
         featured,
         driveFileId,
-        driveFolderId: check.kind === 'drive' ? 'drive-link' : 'online-link',
+        driveFolderId: folderId,
         driveFolderName: folderLabel,
         driveWebViewLink: check.originalUrl,
         posterUrl: posterToSave,
@@ -208,7 +227,7 @@ export function AddWatchLinkPanel({
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-[#14161b] border border-white/[0.08] rounded-xl p-6 md:p-7 space-y-6 max-w-3xl"
+      className="bg-[#14161b] border border-white/[0.08] rounded-xl p-4 sm:p-6 md:p-7 space-y-5 sm:space-y-6 max-w-3xl"
     >
       <div className="space-y-1">
         <h2 className="font-display text-lg font-semibold text-[#f4f5f7] flex items-center gap-2">
@@ -216,8 +235,8 @@ export function AddWatchLinkPanel({
           Paste Online Watching Link
         </h2>
         <p className="text-xs text-[#9ea3ae] leading-relaxed">
-          Add a movie or video directly using a Google Drive share link, YouTube link, Vimeo link,
-          direct MP4/WebM video URL, or HTTPS embed URL — no file upload required.
+          Add a movie or video directly using a Google Drive share link, TeraBox link, YouTube
+          link, Vimeo link, direct MP4/WebM video URL, or HTTPS embed URL — no file upload required.
         </p>
       </div>
 
@@ -238,6 +257,7 @@ export function AddWatchLinkPanel({
               onChange={(e) => {
                 const cleaned = sanitizeRawWatchInput(e.target.value);
                 setWatchUrl(cleaned);
+                setTeraboxTryEmbed(false);
                 const nextParsed = parseWatchUrl(cleaned);
                 if (
                   nextParsed.valid &&
@@ -245,6 +265,7 @@ export function AddWatchLinkPanel({
                   nextParsed.mimeType.startsWith('video/') &&
                   nextParsed.mimeType !== 'video/external-link' &&
                   nextParsed.mimeType !== 'video/google-drive' &&
+                  nextParsed.mimeType !== 'video/terabox' &&
                   nextParsed.mimeType !== 'video/youtube' &&
                   nextParsed.mimeType !== 'video/vimeo'
                 ) {
@@ -254,14 +275,14 @@ export function AddWatchLinkPanel({
                   setShowPreview(true);
                 }
               }}
-              placeholder="Paste URL or <iframe> embed code (Drive, YouTube, Vimeo, MP4, MKV, WebM…)"
+              placeholder="Paste URL or <iframe> code (Drive, TeraBox, YouTube, Vimeo, MP4, MKV, WebM…)"
               className="w-full bg-[#0c0d10] border border-white/10 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
             />
           </div>
           <button
             type="button"
             onClick={() => void handlePasteFromClipboard()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ClipboardPaste className="w-4 h-4 text-[#e5484d]" />
             Paste
@@ -395,6 +416,82 @@ export function AddWatchLinkPanel({
                   </div>
                 </div>
               </div>
+            ) : effectiveKind === 'terabox' ? (
+              teraboxTryEmbed && parsed.embedUrl ? (
+                <div className="relative w-full h-full bg-black">
+                  <iframe
+                    key={parsed.embedUrl}
+                    src={parsed.embedUrl}
+                    title="TeraBox preview"
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                    allowFullScreen
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full border-0"
+                  />
+                  <div className="absolute top-2 right-2 flex items-center gap-1.5 z-10">
+                    <button
+                      type="button"
+                      onClick={() => setTeraboxTryEmbed(false)}
+                      className="px-2.5 py-1 text-[11px] font-medium bg-black/75 hover:bg-black text-white rounded border border-white/15 cursor-pointer"
+                    >
+                      Watch Card
+                    </button>
+                    <a
+                      href={parsed.originalUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Open TeraBox
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#0c0d10]">
+                  {effectivePosterUrl && (
+                    <>
+                      <img
+                        src={effectivePosterUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="absolute inset-0 w-full h-full object-cover opacity-35"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d10] via-[#0c0d10]/70 to-[#0c0d10]/55" />
+                    </>
+                  )}
+                  <div className="relative z-10 space-y-3 max-w-md">
+                    <p className="font-display text-base font-semibold text-[#f4f5f7]">
+                      {title || 'TeraBox Video Ready'}
+                    </p>
+                    <p className="text-xs text-[#c7cbd3]">
+                      TeraBox often blocks embedded players in browsers. Open directly in TeraBox
+                      for guaranteed playback, or try the in-app embed preview.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                      <a
+                        href={parsed.originalUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        Open &amp; Play in TeraBox
+                      </a>
+                      {parsed.embedUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setTeraboxTryEmbed(true)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium bg-white/10 hover:bg-white/15 text-[#f4f5f7] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          Try TeraBox Embed
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
             ) : effectiveKind === 'direct' ? (
               <CinemaVideoPlayer
                 src={effectivePreviewUrl}
@@ -423,7 +520,9 @@ export function AddWatchLinkPanel({
             )}
           </div>
 
-          {parsed.kind !== 'youtube' && parsed.kind !== 'vimeo' && (
+          {parsed.kind !== 'youtube' &&
+            parsed.kind !== 'vimeo' &&
+            parsed.kind !== 'terabox' && (
             <div className="space-y-2 text-[11px] text-[#9ea3ae] bg-[#0c0d10]/70 border border-white/[0.08] rounded-lg px-3 py-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[#c7cbd3]">
@@ -646,7 +745,7 @@ export function AddWatchLinkPanel({
         <span className="text-sm text-[#f4f5f7]">Feature this title on the home feed</span>
       </label>
 
-      <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+      <div className="pt-3 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-xs text-[#6c727f]">
           Only <strong className="text-[#9ea3ae]">Published</strong> titles appear on the public
           page.
@@ -654,7 +753,7 @@ export function AddWatchLinkPanel({
         <button
           type="submit"
           disabled={saving || !parsed?.valid}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
         >
           {saving && <Loader2 className="w-4 h-4 animate-spin" />}
           {saving

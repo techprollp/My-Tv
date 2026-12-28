@@ -1,6 +1,13 @@
 import type { MovieRecord } from '../types';
 
-export type WatchLinkKind = 'drive' | 'youtube' | 'vimeo' | 'direct' | 'embed' | 'redirect';
+export type WatchLinkKind =
+  | 'drive'
+  | 'youtube'
+  | 'vimeo'
+  | 'terabox'
+  | 'direct'
+  | 'embed'
+  | 'redirect';
 export type PlayModeOverride = 'auto' | 'direct' | 'embed' | 'redirect';
 
 export const DIRECT_MIME_OPTIONS = [
@@ -41,8 +48,10 @@ export function isExternalLinkMovie(
     movie.mimeType === 'video/redirect' ||
     movie.mimeType === 'video/youtube' ||
     movie.mimeType === 'video/vimeo' ||
+    movie.mimeType === 'video/terabox' ||
     movie.mimeType === 'video/google-drive' ||
     movie.driveFolderName === 'Online Link' ||
+    movie.driveFolderName === 'TeraBox Link' ||
     movie.driveFolderName === 'Google Drive Link'
   );
 }
@@ -175,6 +184,53 @@ export function extractVimeoId(url: URL): string | null {
   return null;
 }
 
+const TERABOX_DOMAINS = [
+  'terabox.com',
+  '1024terabox.com',
+  '1024tera.com',
+  'teraboxapp.com',
+  'teraboxlink.com',
+  'teraboxurl.com',
+  'terasharelink.com',
+  'terafileshare.com',
+  'freeterabox.com',
+  '4funbox.com',
+  'mirrobox.com',
+  'nephobox.com',
+  'momerybox.com',
+  'tibibox.com',
+];
+
+export function isTeraBoxHost(host: string): boolean {
+  const clean = host.toLowerCase().replace(/^www\./, '');
+  return TERABOX_DOMAINS.some((domain) => clean === domain || clean.endsWith(`.${domain}`));
+}
+
+export function extractTeraBoxSurl(url: URL): string | null {
+  if (!isTeraBoxHost(url.hostname)) return null;
+  const surlParam = url.searchParams.get('surl');
+  if (surlParam && /^[a-zA-Z0-9_-]{4,64}$/.test(surlParam)) {
+    return surlParam;
+  }
+  const pathMatch = url.pathname.match(/\/s\/([a-zA-Z0-9_-]{4,64})/);
+  if (pathMatch && pathMatch[1]) {
+    return pathMatch[1];
+  }
+  const shareMatch = url.pathname.match(/\/sharing\/(?:link|embed)\/([a-zA-Z0-9_-]{4,64})/);
+  if (shareMatch && shareMatch[1]) {
+    return shareMatch[1];
+  }
+  return null;
+}
+
+export function buildTeraBoxEmbedUrl(surl: string): string {
+  // TeraBox embed player strips a leading '1' from /s/1XXXX codes when passing ?surl=
+  const normalized = surl.startsWith('1') && surl.length > 6 ? surl.slice(1) : surl;
+  return `https://www.terabox.com/sharing/embed?surl=${encodeURIComponent(
+    normalized
+  )}&resolution=1080&autoplay=false&mute=false`;
+}
+
 export function parseWatchUrl(rawInput: string): ParsedWatchLink {
   const cleaned = sanitizeRawWatchInput(rawInput);
   if (!cleaned) {
@@ -241,6 +297,19 @@ export function parseWatchUrl(rawInput: string): ParsedWatchLink {
       originalUrl,
       embedUrl: `https://player.vimeo.com/video/${encodeURIComponent(vimeoId)}`,
       mimeType: 'video/vimeo',
+    };
+  }
+
+  // 3.5. TeraBox share / embed link
+  if (isTeraBoxHost(parsed.hostname)) {
+    const surl = extractTeraBoxSurl(parsed);
+    return {
+      valid: true,
+      kind: 'terabox',
+      label: 'TeraBox',
+      originalUrl,
+      embedUrl: surl ? buildTeraBoxEmbedUrl(surl) : originalUrl,
+      mimeType: 'video/terabox',
     };
   }
 
@@ -319,14 +388,20 @@ export function resolveMoviePlayback(movie: MovieRecord): {
         savedMime !== 'video/external-link' &&
         savedMime !== 'video/google-drive' &&
         savedMime !== 'video/youtube' &&
-        savedMime !== 'video/vimeo';
+        savedMime !== 'video/vimeo' &&
+        savedMime !== 'video/terabox';
 
-      if (savedAsDirect && parsed.kind !== 'drive' && parsed.kind !== 'youtube' && parsed.kind !== 'vimeo') {
+      if (
+        savedAsDirect &&
+        parsed.kind !== 'drive' &&
+        parsed.kind !== 'youtube' &&
+        parsed.kind !== 'vimeo'
+      ) {
         return {
           kind: 'direct',
           playerUrl: parsed.originalUrl,
           originalUrl: parsed.originalUrl,
-          label: 'Direct Video',
+          label: parsed.kind === 'terabox' ? 'TeraBox Direct' : 'Direct Video',
           mimeType: savedMime,
         };
       }
