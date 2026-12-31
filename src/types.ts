@@ -68,6 +68,14 @@ export interface DriveFolderRecord {
   updatedAt?: Timestamp;
 }
 
+export interface MovieLinkItem {
+  label: string;
+  url: string;
+  mimeType: string;
+}
+
+export const MAX_EXTRA_LINKS = 10;
+
 export interface MovieRecord {
   id: string;
   title: string;
@@ -82,6 +90,7 @@ export interface MovieRecord {
   driveFolderId: string;
   driveFolderName: string;
   driveWebViewLink?: string;
+  extraLinks?: MovieLinkItem[];
   posterDriveFileId?: string;
   posterUrl?: string;
   fileName: string;
@@ -91,6 +100,8 @@ export interface MovieRecord {
   sourceHeight?: number;
   maxQuality?: VideoQualityTier;
   isPublicShared?: boolean;
+  isUpcoming?: boolean;
+  expectedReleaseDate?: string;
   tags: string[];
   viewCount: number;
   uploadedByUid: string;

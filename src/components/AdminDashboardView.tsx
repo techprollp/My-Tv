@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  CalendarClock,
   ExternalLink,
   Eye,
   EyeOff,
@@ -20,6 +21,7 @@ import {
   Loader2,
   Pencil,
   Play,
+  Rocket,
   Search,
   Settings,
   Star,
@@ -54,7 +56,7 @@ import {
   setDriveFilePublicReadable,
   trashDriveFile,
 } from '../lib/driveApi';
-import { formatBytes, formatDuration } from '../lib/format';
+import { formatBytes, formatDuration, formatReleaseDate } from '../lib/format';
 import { ConfirmModal } from './ConfirmModal';
 import { FolderPickerModal } from './FolderPickerModal';
 import { FoldersView } from './FoldersView';
@@ -78,10 +80,13 @@ interface AdminDashboardViewProps {
 }
 
 type DeleteMode = 'catalog' | 'trash' | 'permanent';
-type SourceFilter = 'all' | 'drive' | 'terabox' | 'link';
-type MovieSourceKind = 'drive' | 'drive-link' | 'terabox' | 'link';
+type SourceFilter = 'all' | 'upcoming' | 'drive' | 'terabox' | 'link';
+type MovieSourceKind = 'drive' | 'drive-link' | 'terabox' | 'upcoming-card' | 'link';
 
 function getMovieSourceKind(movie: MovieRecord): MovieSourceKind {
+  if (movie.mimeType === 'video/upcoming' || movie.driveFolderName === 'Upcoming') {
+    return 'upcoming-card';
+  }
   if (!isExternalLinkMovie(movie)) return 'drive';
   if (movie.mimeType === 'video/terabox' || movie.driveFolderName === 'TeraBox Link') {
     return 'terabox';
@@ -100,6 +105,8 @@ function getMovieSourceLabel(kind: MovieSourceKind): string {
       return 'Drive Link';
     case 'terabox':
       return 'TeraBox';
+    case 'upcoming-card':
+      return 'Upcoming Poster';
     case 'link':
     default:
       return 'Web Link';
@@ -215,17 +222,19 @@ export function AdminDashboardView({
     let drive = 0;
     let terabox = 0;
     let link = 0;
+    let upcoming = 0;
     let published = 0;
     let drafts = 0;
     for (const m of manageableMovies) {
       if (m.visibility === 'published') published += 1;
       else if (m.visibility === 'draft') drafts += 1;
+      if (m.isUpcoming) upcoming += 1;
       const src = getMovieSourceKind(m);
       if (src === 'drive') drive += 1;
       else if (src === 'terabox') terabox += 1;
-      else link += 1;
+      else if (src !== 'upcoming-card') link += 1;
     }
-    return { drive, terabox, link, published, drafts };
+    return { drive, terabox, link, upcoming, published, drafts };
   }, [manageableMovies]);
 
   const filteredMovies = useMemo(() => {
@@ -234,6 +243,7 @@ export function AdminDashboardView({
       if (statusFilter !== 'all' && m.visibility !== statusFilter) return false;
       if (sourceFilter !== 'all') {
         const src = getMovieSourceKind(m);
+        if (sourceFilter === 'upcoming' && !m.isUpcoming) return false;
         if (sourceFilter === 'drive' && src !== 'drive') return false;
         if (sourceFilter === 'terabox' && src !== 'terabox') return false;
         if (sourceFilter === 'link' && src !== 'link' && src !== 'drive-link') return false;
@@ -334,6 +344,34 @@ export function AdminDashboardView({
         return;
       }
       onNotify('error', err instanceof Error ? err.message : 'Unable to change visibility.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleReleaseNow = async (movie: MovieRecord) => {
+    setTogglingId(movie.id);
+    try {
+      if (!isExternalLinkMovie(movie)) {
+        await setDriveFilePublicReadable(token, movie.driveFileId).catch(() => {});
+        if (movie.posterDriveFileId) {
+          await setDriveFilePublicReadable(token, movie.posterDriveFileId).catch(() => {});
+        }
+      }
+      await updateMovieRecord(movie.id, {
+        isUpcoming: false,
+        expectedReleaseDate: '',
+        visibility: 'published',
+        isPublicShared: true,
+      });
+      await onRefreshAll();
+      onNotify('success', `"${movie.title}" released to Now Streaming.`);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        onAuthExpired();
+        return;
+      }
+      onNotify('error', err instanceof Error ? err.message : 'Unable to release movie.');
     } finally {
       setTogglingId(null);
     }
@@ -689,6 +727,7 @@ export function AdminDashboardView({
                     className="w-full sm:w-auto min-h-[40px] sm:min-h-[36px] bg-[#14161b] border border-white/[0.08] rounded-lg px-3 py-2 text-xs font-medium text-[#f4f5f7] focus:outline-none focus:border-[#e5484d] cursor-pointer"
                   >
                     <option value="all">All Sources ({manageableMovies.length})</option>
+                    <option value="upcoming">Upcoming Movies ({sourceCounts.upcoming})</option>
                     <option value="drive">Direct Drive ({sourceCounts.drive})</option>
                     <option value="terabox">TeraBox ({sourceCounts.terabox})</option>
                     <option value="link">Web / Drive Links ({sourceCounts.link})</option>
@@ -697,8 +736,8 @@ export function AdminDashboardView({
 
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] sm:text-xs text-[#9ea3ae] tabular-nums">
-                    {sourceCounts.published} published · {sourceCounts.drafts} draft ·{' '}
-                    {sourceCounts.drive} Drive · {sourceCounts.terabox + sourceCounts.link} links
+                    {sourceCounts.published} published · {sourceCounts.upcoming} upcoming ·{' '}
+                    {sourceCounts.drafts} draft · {sourceCounts.drive} Drive
                   </p>
                   {filteredMovies.length > 0 && (
                     <label className="md:hidden inline-flex items-center gap-1.5 text-xs text-[#c7cbd3] shrink-0 cursor-pointer">
@@ -800,7 +839,9 @@ export function AdminDashboardView({
                             {movie.releaseYear} · {movie.genre} ·{' '}
                             <span
                               className={
-                                sourceKind === 'drive'
+                                sourceKind === 'upcoming-card'
+                                  ? 'text-[#f3bd63]'
+                                  : sourceKind === 'drive'
                                   ? 'text-[#d6d9e0]'
                                   : sourceKind === 'terabox'
                                   ? 'text-[#7db4ff]'
@@ -809,7 +850,23 @@ export function AdminDashboardView({
                             >
                               {getMovieSourceLabel(sourceKind)}
                             </span>
+                            {movie.extraLinks && movie.extraLinks.length > 0 && (
+                              <span className="text-[#e5484d] font-medium">
+                                {' '}
+                                · +{movie.extraLinks.length}{' '}
+                                {movie.extraLinks.length === 1 ? 'link' : 'links'}
+                              </span>
+                            )}
                           </p>
+                          {movie.isUpcoming && (
+                            <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[#f3bd63] mt-1">
+                              <CalendarClock className="w-3 h-3" />
+                              Upcoming
+                              {movie.expectedReleaseDate
+                                ? ` · ${formatReleaseDate(movie.expectedReleaseDate)}`
+                                : ''}
+                            </p>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -847,6 +904,18 @@ export function AdminDashboardView({
                         )}
                         <span>{movie.viewCount} views</span>
                       </div>
+
+                      {movie.isUpcoming && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleReleaseNow(movie)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-lg bg-[#e6a23c]/15 hover:bg-[#e6a23c]/25 border border-[#e6a23c]/35 text-[#f3bd63] text-xs font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          <Rocket className="w-3.5 h-3.5" />
+                          Release to Now Streaming
+                        </button>
+                      )}
 
                       {/* Full-fit touch action bar */}
                       <div className="grid grid-cols-5 gap-1.5 pt-2 border-t border-white/[0.06]">
@@ -972,12 +1041,23 @@ export function AdminDashboardView({
                                   {movie.releaseYear} · {movie.genre} ·{' '}
                                   {movie.driveFolderName || 'My Drive'}
                                 </div>
+                                {movie.isUpcoming && (
+                                  <div className="inline-flex items-center gap-1 text-[11px] font-medium text-[#f3bd63] mt-0.5">
+                                    <CalendarClock className="w-3 h-3" />
+                                    Upcoming
+                                    {movie.expectedReleaseDate
+                                      ? ` · ${formatReleaseDate(movie.expectedReleaseDate)}`
+                                      : ''}
+                                  </div>
+                                )}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-xs whitespace-nowrap">
                               <span
                                 className={
-                                  sourceKind === 'drive'
+                                  sourceKind === 'upcoming-card'
+                                    ? 'text-[#f3bd63]'
+                                    : sourceKind === 'drive'
                                     ? 'text-[#c7cbd3]'
                                     : sourceKind === 'terabox'
                                     ? 'text-[#7db4ff]'
@@ -986,6 +1066,12 @@ export function AdminDashboardView({
                               >
                                 {getMovieSourceLabel(sourceKind)}
                               </span>
+                              {movie.extraLinks && movie.extraLinks.length > 0 && (
+                                <span className="block text-[11px] text-[#e5484d] font-medium mt-0.5">
+                                  +{movie.extraLinks.length}{' '}
+                                  {movie.extraLinks.length === 1 ? 'extra link' : 'extra links'}
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-xs whitespace-nowrap">
                               <button
@@ -1030,6 +1116,18 @@ export function AdminDashboardView({
                             </td>
                             <td className="py-2.5 px-4">
                               <div className="flex items-center justify-end gap-1">
+                                {movie.isUpcoming && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleReleaseNow(movie)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#e6a23c]/15 hover:bg-[#e6a23c]/25 border border-[#e6a23c]/35 text-[#f3bd63] rounded cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                    title="Release Now (move from Upcoming to Now Streaming)"
+                                  >
+                                    <Rocket className="w-3 h-3" />
+                                    Release
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => onWatch(movie)}

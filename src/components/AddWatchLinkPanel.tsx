@@ -30,6 +30,11 @@ import {
   type PlayModeOverride,
 } from '../lib/watchLink';
 import { CinemaVideoPlayer } from './CinemaVideoPlayer';
+import {
+  MultiLinksEditor,
+  validateAndBuildExtraLinks,
+  type DraftExtraLink,
+} from './MultiLinksEditor';
 
 interface AddWatchLinkPanelProps {
   user: User;
@@ -58,12 +63,15 @@ export function AddWatchLinkPanel({
     defaultAutoPublish ? 'published' : 'draft'
   );
   const [featured, setFeatured] = useState(false);
+  const [isUpcoming, setIsUpcoming] = useState(false);
+  const [expectedReleaseDate, setExpectedReleaseDate] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [playMode, setPlayMode] = useState<PlayModeOverride>('auto');
   const [directMime, setDirectMime] = useState<string>('video/mp4');
   const [teraboxTryEmbed, setTeraboxTryEmbed] = useState(false);
+  const [extraLinks, setExtraLinks] = useState<DraftExtraLink[]>([]);
 
   const parsed = useMemo(() => {
     if (!watchUrl.trim()) return null;
@@ -144,6 +152,12 @@ export function AddWatchLinkPanel({
       return;
     }
 
+    const builtExtras = validateAndBuildExtraLinks(extraLinks);
+    if (!builtExtras.ok) {
+      onNotify('error', builtExtras.error);
+      return;
+    }
+
     setSaving(true);
     try {
       const tags = tagsInput
@@ -191,12 +205,15 @@ export function AddWatchLinkPanel({
         driveFolderId: folderId,
         driveFolderName: folderLabel,
         driveWebViewLink: check.originalUrl,
+        ...(builtExtras.links.length > 0 ? { extraLinks: builtExtras.links } : {}),
         posterUrl: posterToSave,
         fileName: `${hostLabel.slice(0, 120)}`,
         mimeType: effectiveMime || check.mimeType || 'video/external-link',
         fileSizeBytes: 0,
         maxQuality,
         isPublicShared: visibility === 'published',
+        isUpcoming,
+        ...(isUpcoming && expectedReleaseDate ? { expectedReleaseDate } : {}),
         tags,
         uploadedByUid: user.uid,
         uploadedByEmail: user.email || undefined,
@@ -215,6 +232,9 @@ export function AddWatchLinkPanel({
       setPosterUrl('');
       setTagsInput('');
       setFeatured(false);
+      setIsUpcoming(false);
+      setExpectedReleaseDate('');
+      setExtraLinks([]);
       setShowPreview(false);
       onViewCatalog();
     } catch (err) {
@@ -235,8 +255,9 @@ export function AddWatchLinkPanel({
           Paste Online Watching Link
         </h2>
         <p className="text-xs text-[#9ea3ae] leading-relaxed">
-          Add a movie or video directly using a Google Drive share link, TeraBox link, YouTube
-          link, Vimeo link, direct MP4/WebM video URL, or HTTPS embed URL — no file upload required.
+          Add a movie or video using a Google Drive share link, TeraBox link, YouTube, Vimeo,
+          direct MP4/WebM URL, or HTTPS embed URL — plus optional backup servers or mirror links
+          for the same movie.
         </p>
       </div>
 
@@ -581,6 +602,15 @@ export function AddWatchLinkPanel({
         </div>
       )}
 
+      {/* Additional / Multi-Link Servers */}
+      <MultiLinksEditor
+        links={extraLinks}
+        onChange={setExtraLinks}
+        startServerNumber={2}
+        disabled={saving}
+        onNotify={onNotify}
+      />
+
       {/* Title & Poster URL */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="sm:col-span-2">
@@ -735,15 +765,43 @@ export function AddWatchLinkPanel({
         />
       </div>
 
-      <label className="flex items-center gap-3 cursor-pointer select-none">
-        <input
-          type="checkbox"
-          checked={featured}
-          onChange={(e) => setFeatured(e.target.checked)}
-          className="w-4 h-4 accent-[#e5484d] rounded"
-        />
-        <span className="text-sm text-[#f4f5f7]">Feature this title on the home feed</span>
-      </label>
+      <div className="space-y-3">
+        <label className="flex items-center gap-3 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={isUpcoming}
+            onChange={(e) => setIsUpcoming(e.target.checked)}
+            className="w-4 h-4 accent-[#e5484d] rounded"
+          />
+          <span className="text-sm text-[#f4f5f7]">
+            Mark as <strong className="font-semibold">Upcoming Movie</strong> (shows in Upcoming Movies section)
+          </span>
+        </label>
+
+        {isUpcoming && (
+          <div className="pl-7 max-w-xs">
+            <label className="block text-[11px] font-medium text-[#9ea3ae] mb-1">
+              Expected Release Date (optional)
+            </label>
+            <input
+              type="date"
+              value={expectedReleaseDate}
+              onChange={(e) => setExpectedReleaseDate(e.target.value)}
+              className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#f4f5f7] focus:outline-none focus:border-[#e5484d] [color-scheme:dark]"
+            />
+          </div>
+        )}
+
+        <label className="flex items-center gap-3 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={featured}
+            onChange={(e) => setFeatured(e.target.checked)}
+            className="w-4 h-4 accent-[#e5484d] rounded"
+          />
+          <span className="text-sm text-[#f4f5f7]">Feature this title on the home feed</span>
+        </label>
+      </div>
 
       <div className="pt-3 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-xs text-[#6c727f]">

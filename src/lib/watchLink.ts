@@ -1,4 +1,4 @@
-import type { MovieRecord } from '../types';
+import type { MovieLinkItem, MovieRecord } from '../types';
 
 export type WatchLinkKind =
   | 'drive'
@@ -50,9 +50,11 @@ export function isExternalLinkMovie(
     movie.mimeType === 'video/vimeo' ||
     movie.mimeType === 'video/terabox' ||
     movie.mimeType === 'video/google-drive' ||
+    movie.mimeType === 'video/upcoming' ||
     movie.driveFolderName === 'Online Link' ||
     movie.driveFolderName === 'TeraBox Link' ||
-    movie.driveFolderName === 'Google Drive Link'
+    movie.driveFolderName === 'Google Drive Link' ||
+    movie.driveFolderName === 'Upcoming'
   );
 }
 
@@ -359,71 +361,123 @@ export function isValidSafePosterUrl(rawUrl: string): boolean {
   }
 }
 
-export function resolveMoviePlayback(movie: MovieRecord): {
+export interface ResolvedPlayback {
   kind: WatchLinkKind;
   playerUrl: string;
   originalUrl: string;
   label: string;
   mimeType: string;
-} {
-  if (movie.driveWebViewLink && isExternalLinkMovie(movie)) {
-    const parsed = parseWatchUrl(movie.driveWebViewLink);
-    if (parsed.valid && parsed.kind && parsed.embedUrl && parsed.originalUrl && parsed.label) {
-      const savedMime = (movie.mimeType || '').toLowerCase();
+  driveFileId?: string;
+}
 
-      // Explicit Redirect-to-Original-Page mode
-      if (savedMime === 'video/redirect') {
-        return {
-          kind: 'redirect',
-          playerUrl: parsed.embedUrl,
-          originalUrl: parsed.originalUrl,
-          label: parsed.label,
-          mimeType: savedMime,
-        };
-      }
+export function isDirectVideoMime(mime?: string | null): boolean {
+  if (!mime) return false;
+  const lower = mime.toLowerCase();
+  return (
+    lower.startsWith('video/') &&
+    lower !== 'video/external-link' &&
+    lower !== 'video/redirect' &&
+    lower !== 'video/google-drive' &&
+    lower !== 'video/terabox' &&
+    lower !== 'video/youtube' &&
+    lower !== 'video/vimeo' &&
+    lower !== 'video/upcoming'
+  );
+}
 
-      // Honor explicit Direct Video MIME type saved from the Admin Panel
-      const savedAsDirect =
-        savedMime.startsWith('video/') &&
-        savedMime !== 'video/external-link' &&
-        savedMime !== 'video/google-drive' &&
-        savedMime !== 'video/youtube' &&
-        savedMime !== 'video/vimeo' &&
-        savedMime !== 'video/terabox';
-
-      if (
-        savedAsDirect &&
-        parsed.kind !== 'drive' &&
-        parsed.kind !== 'youtube' &&
-        parsed.kind !== 'vimeo'
-      ) {
-        return {
-          kind: 'direct',
-          playerUrl: parsed.originalUrl,
-          originalUrl: parsed.originalUrl,
-          label: parsed.kind === 'terabox' ? 'TeraBox Direct' : 'Direct Video',
-          mimeType: savedMime,
-        };
-      }
-
-      if (savedMime === 'video/external-link' && parsed.kind === 'direct') {
-        return {
-          kind: 'embed',
-          playerUrl: parsed.originalUrl,
-          originalUrl: parsed.originalUrl,
-          label: 'Online Embed',
-          mimeType: savedMime,
-        };
-      }
-
-      return {
-        kind: parsed.kind,
-        playerUrl: parsed.embedUrl,
-        originalUrl: parsed.originalUrl,
-        label: parsed.label,
-        mimeType: parsed.mimeType || savedMime || 'video/mp4',
-      };
+export function resolveMimeForMode(
+  parsed: ParsedWatchLink,
+  mode: PlayModeOverride,
+  fallbackDirectMime = 'video/mp4'
+): string {
+  if (mode === 'redirect') return 'video/redirect';
+  if (mode === 'embed') {
+    if (
+      parsed.kind === 'drive' ||
+      parsed.kind === 'youtube' ||
+      parsed.kind === 'vimeo' ||
+      parsed.kind === 'terabox'
+    ) {
+      return parsed.mimeType || 'video/external-link';
     }
+    return 'video/external-link';
+  }
+  if (mode === 'direct') {
+    return isDirectVideoMime(parsed.mimeType) ? parsed.mimeType! : fallbackDirectMime;
+  }
+  return parsed.mimeType || 'video/external-link';
+}
+
+export function getModeFromMime(mime?: string | null): PlayModeOverride {
+  const lower = (mime || '').toLowerCase();
+  if (lower === 'video/redirect') return 'redirect';
+  if (lower === 'video/external-link') return 'embed';
+  if (isDirectVideoMime(lower)) return 'direct';
+  return 'auto';
+}
+
+export function resolveLinkEntry(item: MovieLinkItem): ResolvedPlayback | null {
+  const parsed = parseWatchUrl(item.url);
+  if (!parsed.valid || !parsed.kind || !parsed.embedUrl || !parsed.originalUrl || !parsed.label) {
+    return null;
+  }
+  const savedMime = (item.mimeType || '').toLowerCase();
+
+  if (savedMime === 'video/redirect') {
+    return {
+      kind: 'redirect',
+      playerUrl: parsed.embedUrl,
+      originalUrl: parsed.originalUrl,
+      label: parsed.label,
+      mimeType: savedMime,
+      driveFileId: parsed.driveFileId,
+    };
+  }
+
+  if (
+    isDirectVideoMime(savedMime) &&
+    parsed.kind !== 'drive' &&
+    parsed.kind !== 'youtube' &&
+    parsed.kind !== 'vimeo'
+  ) {
+    return {
+      kind: 'direct',
+      playerUrl: parsed.originalUrl,
+      originalUrl: parsed.originalUrl,
+      label: parsed.kind === 'terabox' ? 'TeraBox Direct' : 'Direct Video',
+      mimeType: savedMime,
+      driveFileId: parsed.driveFileId,
+    };
+  }
+
+  if (savedMime === 'video/external-link' && parsed.kind === 'direct') {
+    return {
+      kind: 'embed',
+      playerUrl: parsed.originalUrl,
+      originalUrl: parsed.originalUrl,
+      label: 'Online Embed',
+      mimeType: savedMime,
+    };
+  }
+
+  return {
+    kind: parsed.kind,
+    playerUrl: parsed.embedUrl,
+    originalUrl: parsed.originalUrl,
+    label: parsed.label,
+    mimeType: parsed.mimeType || savedMime || 'video/mp4',
+    driveFileId: parsed.driveFileId,
+  };
+}
+
+export function resolveMoviePlayback(movie: MovieRecord): ResolvedPlayback {
+  if (movie.driveWebViewLink && isExternalLinkMovie(movie)) {
+    const resolved = resolveLinkEntry({
+      label: movie.title,
+      url: movie.driveWebViewLink,
+      mimeType: movie.mimeType,
+    });
+    if (resolved) return resolved;
   }
 
   const safeDriveId = encodeURIComponent(movie.driveFileId);
@@ -434,5 +488,6 @@ export function resolveMoviePlayback(movie: MovieRecord): {
       movie.driveWebViewLink || `https://drive.google.com/file/d/${safeDriveId}/view`,
     label: 'Google Drive',
     mimeType: 'video/google-drive',
+    driveFileId: movie.driveFileId,
   };
 }

@@ -34,6 +34,7 @@ import {
   type DriveFolderRecord,
   type LibrarySettings,
   type MovieGenre,
+  type MovieLinkItem,
   type MovieRating,
   type MovieRecord,
   type MovieVisibility,
@@ -398,10 +399,13 @@ function CinemaApp() {
       rating: MovieRating;
       visibility: MovieVisibility;
       featured: boolean;
+      isUpcoming?: boolean;
+      expectedReleaseDate?: string;
       tags: string[];
       driveFolderId: string;
       driveFolderName: string;
       driveWebViewLink?: string;
+      extraLinks?: MovieLinkItem[];
       posterUrl?: string;
       mimeType?: string;
     }

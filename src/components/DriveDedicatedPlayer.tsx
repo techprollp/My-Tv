@@ -28,11 +28,22 @@ interface DriveDedicatedPlayerProps {
   originalUrl: string;
   posterUrl?: string;
   maxQuality?: string;
+  isPublicShared?: boolean;
+  autoTryDirect?: boolean;
   screenAdjust: ScreenAdjustState;
   onScreenAdjustChange: (next: ScreenAdjustState) => void;
   onDurationDetected?: (seconds: number) => void;
   onNotify?: (type: 'success' | 'error' | 'info', text: string) => void;
 }
+
+type WebkitDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
+type WebkitDivElement = HTMLDivElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
 
 export function DriveDedicatedPlayer({
   driveFileId,
@@ -40,42 +51,98 @@ export function DriveDedicatedPlayer({
   originalUrl,
   posterUrl,
   maxQuality,
+  isPublicShared,
+  autoTryDirect = true,
   screenAdjust,
   onScreenAdjustChange,
   onDurationDetected,
   onNotify,
 }: DriveDedicatedPlayerProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const [engine, setEngine] = useState<DriveEngine>('adaptive');
+  const preferDirect = autoTryDirect && isPublicShared !== false;
+
+  const [engine, setEngine] = useState<DriveEngine>(preferDirect ? 'direct' : 'adaptive');
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
   const [adjustOpen, setAdjustOpen] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isNativeFs, setIsNativeFs] = useState(false);
+  const [isPseudoFs, setIsPseudoFs] = useState(false);
+  const [fallbackUsed, setFallbackUsed] = useState(false);
+
+  const isFullscreen = isNativeFs || isPseudoFs;
 
   const safeId = encodeURIComponent(driveFileId);
   const adaptiveUrl = `https://drive.google.com/file/d/${safeId}/preview`;
   const directStreamUrl = `https://drive.usercontent.google.com/download?id=${safeId}&export=download&confirm=t`;
 
   useEffect(() => {
-    setEngine('adaptive');
+    setEngine(preferDirect ? 'direct' : 'adaptive');
     setIframeLoaded(false);
     setIframeKey((k) => k + 1);
     setAdjustOpen(false);
-  }, [driveFileId]);
+    setFallbackUsed(false);
+  }, [driveFileId, preferDirect]);
 
   useEffect(() => {
-    const onFs = () => setIsFullscreen(document.fullscreenElement === wrapperRef.current);
+    const doc = document as WebkitDocument;
+    const onFs = () => {
+      const active =
+        document.fullscreenElement === wrapperRef.current ||
+        doc.webkitFullscreenElement === wrapperRef.current;
+      setIsNativeFs(active);
+      if (!active) setIsPseudoFs(false);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isPseudoFs) setIsPseudoFs(false);
+    };
     document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
-  }, []);
+    document.addEventListener('webkitfullscreenchange', onFs as EventListener);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs as EventListener);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [isPseudoFs]);
+
+  useEffect(() => {
+    if (!isPseudoFs) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [isPseudoFs]);
 
   const toggleFullscreen = () => {
-    const el = wrapperRef.current;
+    const el = wrapperRef.current as WebkitDivElement | null;
+    const doc = document as WebkitDocument;
     if (!el) return;
-    if (document.fullscreenElement === el) {
-      void document.exitFullscreen().catch(() => {});
+
+    if (document.fullscreenElement === el || doc.webkitFullscreenElement === el) {
+      if (document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      } else {
+        void doc.webkitExitFullscreen?.();
+      }
+      return;
+    }
+
+    if (isPseudoFs) {
+      setIsPseudoFs(false);
+      return;
+    }
+
+    const attempt = el.requestFullscreen
+      ? el.requestFullscreen()
+      : el.webkitRequestFullscreen
+      ? Promise.resolve(el.webkitRequestFullscreen())
+      : null;
+
+    if (attempt) {
+      attempt.catch(() => setIsPseudoFs(true));
     } else {
-      void el.requestFullscreen?.().catch(() => {});
+      setIsPseudoFs(true);
     }
   };
 
@@ -85,12 +152,24 @@ export function DriveDedicatedPlayer({
     if (next === 'adaptive') {
       setIframeLoaded(false);
       setIframeKey((k) => k + 1);
-    } else if (onNotify) {
-      onNotify(
+    } else {
+      setFallbackUsed(false);
+      onNotify?.(
         'info',
-        'Switched to Direct Stream with Chrome-style controls. If Drive blocks streaming, switch back to Drive Adaptive.'
+        'Direct Stream active: use -10s / +10s, volume slider, screen fit, and fullscreen controls.'
       );
     }
+  };
+
+  const handleAutoFallback = () => {
+    setFallbackUsed(true);
+    setEngine('adaptive');
+    setIframeLoaded(false);
+    setIframeKey((k) => k + 1);
+    onNotify?.(
+      'info',
+      'Switched to Drive Adaptive player for smooth playback on this device.'
+    );
   };
 
   const handleReloadAdaptive = () => {
@@ -99,14 +178,18 @@ export function DriveDedicatedPlayer({
   };
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2.5 w-full max-w-full">
       {/* Main Video Stage */}
       <div
         ref={wrapperRef}
-        className={`relative w-full ${getContainerAspectClass(
-          screenAdjust.aspectRatio,
-          isFullscreen
-        )} bg-black rounded-xl overflow-hidden border border-white/[0.08] shadow-2xl`}
+        className={`${
+          isPseudoFs
+            ? 'fixed inset-0 z-[100] w-screen h-[100dvh] rounded-none border-0'
+            : `relative w-full ${getContainerAspectClass(
+                screenAdjust.aspectRatio,
+                isFullscreen
+              )} max-h-[82dvh] rounded-xl border border-white/[0.08]`
+        } bg-black overflow-hidden shadow-2xl`}
       >
         {engine === 'direct' ? (
           <CinemaVideoPlayer
@@ -119,6 +202,7 @@ export function DriveDedicatedPlayer({
             onScreenAdjustChange={onScreenAdjustChange}
             onDurationDetected={onDurationDetected}
             onSwitchToEmbed={() => handleEngineSwitch('adaptive')}
+            onAutoFallback={!fallbackUsed ? handleAutoFallback : undefined}
           />
         ) : (
           <div className="relative w-full h-full bg-black overflow-hidden">
@@ -166,7 +250,7 @@ export function DriveDedicatedPlayer({
 
         {/* Fullscreen overlay controls for Adaptive mode */}
         {isFullscreen && engine === 'adaptive' && (
-          <div className="fixed top-4 right-4 z-50 flex items-center gap-2">
+          <div className="fixed top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-[110] flex items-center gap-2">
             <button
               type="button"
               onClick={() =>
@@ -193,46 +277,46 @@ export function DriveDedicatedPlayer({
         )}
       </div>
 
-      {/* Dedicated Drive Player Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 bg-[#14161b] border border-white/[0.08] rounded-xl px-3 py-2">
+      {/* Dedicated Drive Player Control Bar (responsive across phone / tablet / desktop) */}
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 bg-[#14161b] border border-white/[0.08] rounded-xl px-2.5 sm:px-3 py-2">
         {/* Engine Switcher */}
-        <div className="flex items-center gap-1 bg-[#0c0d10] border border-white/[0.06] rounded-lg p-0.5">
+        <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-[#0c0d10] border border-white/[0.06] rounded-lg p-0.5 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => handleEngineSwitch('direct')}
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              engine === 'direct'
+                ? 'bg-[#e5484d] text-white'
+                : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
+            }`}
+            title="Full dedicated player with -10s/+10s seek, volume slider, screen fit, speed & fullscreen"
+          >
+            <Play className="w-3.5 h-3.5 shrink-0" />
+            Direct Player
+          </button>
           <button
             type="button"
             onClick={() => handleEngineSwitch('adaptive')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               engine === 'adaptive'
                 ? 'bg-[#e5484d] text-white'
                 : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
             }`}
             title="Official Google Drive adaptive streaming (HD–360p)"
           >
-            <HardDrive className="w-3.5 h-3.5" />
+            <HardDrive className="w-3.5 h-3.5 shrink-0" />
             Drive Adaptive
-          </button>
-          <button
-            type="button"
-            onClick={() => handleEngineSwitch('direct')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              engine === 'direct'
-                ? 'bg-[#e5484d] text-white'
-                : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
-            }`}
-            title="Custom Chrome-style video controls (speed, ±10s seek, PiP, brightness)"
-          >
-            <Play className="w-3.5 h-3.5" />
-            Direct Stream
           </button>
         </div>
 
         {/* Right Quick Controls */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           {engine === 'adaptive' && (
             <button
               type="button"
               onClick={handleReloadAdaptive}
               title="Reload Drive player"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#d6d9e0] rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#d6d9e0] rounded-lg transition-colors cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Reload</span>
@@ -248,7 +332,7 @@ export function DriveDedicatedPlayer({
               })
             }
             title="Cycle screen fit (Fit / Fill / Stretch / 125% / 150%)"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer border ${
+            className={`inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer border ${
               screenAdjust.fitMode !== 'contain'
                 ? 'bg-[#e5484d]/20 border-[#e5484d]/45 text-white'
                 : 'bg-[#1b1e25] hover:bg-[#272b35] border-white/[0.08] text-[#f4f5f7]'
@@ -263,7 +347,7 @@ export function DriveDedicatedPlayer({
               type="button"
               onClick={() => setAdjustOpen((p) => !p)}
               aria-expanded={adjustOpen}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer border ${
+              className={`inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer border ${
                 adjustOpen || isScreenAdjustModified(screenAdjust)
                   ? 'bg-[#e5484d]/20 border-[#e5484d]/45 text-white'
                   : 'bg-[#1b1e25] hover:bg-[#272b35] border-white/[0.08] text-[#f4f5f7]'
@@ -287,7 +371,7 @@ export function DriveDedicatedPlayer({
               type="button"
               onClick={toggleFullscreen}
               title="Fullscreen with screen fit & picture adjustments"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#f4f5f7] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               {isFullscreen ? (
                 <Minimize className="w-3.5 h-3.5" />
@@ -302,7 +386,7 @@ export function DriveDedicatedPlayer({
             href={originalUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#d6d9e0] hover:text-white rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-2.5 py-1.5 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] border border-white/[0.08] text-[#d6d9e0] hover:text-white rounded-lg transition-colors whitespace-nowrap"
             title="Open original file in Google Drive"
           >
             <ExternalLink className="w-3.5 h-3.5" />
@@ -310,6 +394,15 @@ export function DriveDedicatedPlayer({
           </a>
         </div>
       </div>
+
+      {/* Subtle device tip when using Direct Player */}
+      <p className="text-[11px] text-[#6c727f] px-1">
+        {engine === 'direct'
+          ? 'Double-tap left/right to rewind or forward 10s. Tap speaker for volume. If a video stalls on your device, switch to Drive Adaptive.'
+          : fallbackUsed
+          ? 'Using Drive Adaptive player automatically for smooth playback on this device. Tap Direct Player to retry custom controls.'
+          : 'Drive Adaptive streams HD–360p directly from Google Drive. Switch to Direct Player for -10s/+10s seek, volume slider & speed controls.'}
+      </p>
     </div>
   );
 }

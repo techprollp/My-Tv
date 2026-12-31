@@ -16,12 +16,14 @@ import type { User } from 'firebase/auth';
 import {
   BOOTSTRAP_ADMIN_EMAIL,
   DEFAULT_ALLOWED_FORMATS,
+  MAX_EXTRA_LINKS,
   MOVIE_GENRES,
   MOVIE_RATINGS,
   MOVIE_VISIBILITIES,
   type DriveFolderRecord,
   type LibrarySettings,
   type MovieGenre,
+  type MovieLinkItem,
   type MovieRating,
   type MovieRecord,
   type MovieVisibility,
@@ -284,6 +286,29 @@ export async function fetchMovies(uid: string, isAdmin: boolean): Promise<MovieR
   }
 }
 
+function sanitizeExtraLinks(links?: MovieLinkItem[]): MovieLinkItem[] {
+  if (!Array.isArray(links) || links.length === 0) return [];
+  const cleaned: MovieLinkItem[] = [];
+  for (let i = 0; i < links.length && cleaned.length < MAX_EXTRA_LINKS; i += 1) {
+    const item = links[i];
+    if (!item || typeof item.url !== 'string') continue;
+    const rawUrl = item.url.replace(/[\r\n]+/g, '').trim().slice(0, 50000);
+    if (!rawUrl) continue;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+    } catch {
+      continue;
+    }
+    const label = (typeof item.label === 'string' ? item.label.trim() : '')
+      .slice(0, 80) || `Server ${cleaned.length + 2}`;
+    const mimeType = (typeof item.mimeType === 'string' ? item.mimeType.trim() : '')
+      .slice(0, 120) || 'video/external-link';
+    cleaned.push({ label, url: rawUrl, mimeType });
+  }
+  return cleaned;
+}
+
 export interface CreateMovieInput {
   title: string;
   synopsis: string;
@@ -297,6 +322,7 @@ export interface CreateMovieInput {
   driveFolderId: string;
   driveFolderName: string;
   driveWebViewLink?: string;
+  extraLinks?: MovieLinkItem[];
   posterDriveFileId?: string;
   posterUrl?: string;
   fileName: string;
@@ -306,6 +332,8 @@ export interface CreateMovieInput {
   sourceHeight?: number;
   maxQuality?: VideoQualityTier;
   isPublicShared?: boolean;
+  isUpcoming?: boolean;
+  expectedReleaseDate?: string;
   tags: string[];
   uploadedByUid: string;
   uploadedByEmail?: string;
@@ -341,6 +369,10 @@ export async function createMovieRecord(input: CreateMovieInput): Promise<string
   if (input.driveWebViewLink) {
     payload.driveWebViewLink = input.driveWebViewLink.slice(0, 50000);
   }
+  const safeExtras = sanitizeExtraLinks(input.extraLinks);
+  if (safeExtras.length > 0) {
+    payload.extraLinks = safeExtras;
+  }
   if (input.posterDriveFileId) {
     payload.posterDriveFileId = input.posterDriveFileId.slice(0, 128);
   }
@@ -361,6 +393,15 @@ export async function createMovieRecord(input: CreateMovieInput): Promise<string
   }
   if (input.isPublicShared !== undefined) {
     payload.isPublicShared = Boolean(input.isPublicShared);
+  }
+  if (input.isUpcoming !== undefined) {
+    payload.isUpcoming = Boolean(input.isUpcoming);
+  }
+  if (input.expectedReleaseDate !== undefined) {
+    const cleanDate = input.expectedReleaseDate.trim();
+    if (cleanDate === '' || /^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      payload.expectedReleaseDate = cleanDate;
+    }
   }
 
   try {
@@ -385,6 +426,7 @@ export async function updateMovieRecord(
     driveFolderId: string;
     driveFolderName: string;
     driveWebViewLink: string;
+    extraLinks: MovieLinkItem[];
     posterDriveFileId: string;
     posterUrl: string;
     fileName: string;
@@ -394,6 +436,8 @@ export async function updateMovieRecord(
     sourceHeight: number;
     maxQuality: VideoQualityTier;
     isPublicShared: boolean;
+    isUpcoming: boolean;
+    expectedReleaseDate: string;
     tags: string[];
   }>
 ): Promise<void> {
@@ -416,6 +460,9 @@ export async function updateMovieRecord(
   if (updates.driveFolderId !== undefined) payload.driveFolderId = updates.driveFolderId.slice(0, 128);
   if (updates.driveFolderName !== undefined) payload.driveFolderName = updates.driveFolderName.slice(0, 160);
   if (updates.driveWebViewLink !== undefined) payload.driveWebViewLink = updates.driveWebViewLink.slice(0, 50000);
+  if (updates.extraLinks !== undefined) {
+    payload.extraLinks = sanitizeExtraLinks(updates.extraLinks);
+  }
   if (updates.posterDriveFileId !== undefined) payload.posterDriveFileId = updates.posterDriveFileId.slice(0, 128);
   if (updates.posterUrl !== undefined) payload.posterUrl = updates.posterUrl.slice(0, 10000);
   if (updates.fileName !== undefined) payload.fileName = updates.fileName.trim().slice(0, 260);
@@ -425,6 +472,13 @@ export async function updateMovieRecord(
   if (updates.sourceHeight !== undefined) payload.sourceHeight = Math.round(safeClamp(updates.sourceHeight, 0, 16384));
   if (updates.maxQuality !== undefined) payload.maxQuality = updates.maxQuality;
   if (updates.isPublicShared !== undefined) payload.isPublicShared = Boolean(updates.isPublicShared);
+  if (updates.isUpcoming !== undefined) payload.isUpcoming = Boolean(updates.isUpcoming);
+  if (updates.expectedReleaseDate !== undefined) {
+    const cleanDate = updates.expectedReleaseDate.trim();
+    if (cleanDate === '' || /^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      payload.expectedReleaseDate = cleanDate;
+    }
+  }
   if (updates.tags !== undefined) {
     payload.tags = updates.tags
       .map((t) => t.trim())

@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Film, Play, RefreshCw, Search, Star, X } from 'lucide-react';
+import { CalendarClock, Film, Play, RefreshCw, Search, Star, X } from 'lucide-react';
 import { MOVIE_GENRES, type MovieRecord } from '../types';
 import { CINEMA_ASSETS } from '../assets';
-import { formatDuration, formatRelativeDate } from '../lib/format';
+import { formatDuration, formatRelativeDate, formatReleaseDate } from '../lib/format';
 import { DriveImage } from './DriveImage';
 
 export type PublicPageMode = 'home' | 'search' | 'starred';
@@ -42,11 +42,35 @@ export function PublicYouTubeHome({
     [movies]
   );
 
+  const upcomingMovies = useMemo(
+    () => publishedOnly.filter((m) => Boolean(m.isUpcoming)),
+    [publishedOnly]
+  );
+
+  const streamingMovies = useMemo(
+    () => publishedOnly.filter((m) => !m.isUpcoming),
+    [publishedOnly]
+  );
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return publishedOnly.filter((m) => {
+    const base =
+      mode === 'starred'
+        ? publishedOnly
+        : selectedGenre === 'Upcoming'
+        ? upcomingMovies
+        : mode === 'search' || q
+        ? publishedOnly
+        : streamingMovies;
+
+    return base.filter((m) => {
       if (mode === 'starred' && !starredIds.has(m.id)) return false;
-      if (mode !== 'starred' && selectedGenre !== 'All' && m.genre !== selectedGenre) {
+      if (
+        mode !== 'starred' &&
+        selectedGenre !== 'All' &&
+        selectedGenre !== 'Upcoming' &&
+        m.genre !== selectedGenre
+      ) {
         return false;
       }
       if (!q) return true;
@@ -57,7 +81,7 @@ export function PublicYouTubeHome({
         m.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [publishedOnly, mode, starredIds, selectedGenre, searchQuery]);
+  }, [publishedOnly, upcomingMovies, streamingMovies, mode, starredIds, selectedGenre, searchQuery]);
 
   // Polished Shimmer Skeleton Loading State
   if (loading) {
@@ -160,11 +184,18 @@ export function PublicYouTubeHome({
 
   const genresWithMovies = [
     'All',
+    ...(upcomingMovies.length > 0 ? ['Upcoming'] : []),
     ...MOVIE_GENRES.filter((g) => publishedOnly.some((m) => m.genre === g)),
   ];
 
+  const showUpcomingShelf =
+    mode === 'home' &&
+    !searchQuery.trim() &&
+    selectedGenre === 'All' &&
+    upcomingMovies.length > 0;
+
   return (
-    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 pb-24 space-y-6">
+    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 pb-24 space-y-7">
       {searchHeader}
 
       {mode === 'starred' && (
@@ -186,12 +217,15 @@ export function PublicYouTubeHome({
                 key={g}
                 type="button"
                 onClick={() => setSelectedGenre(g)}
-                className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-[#f4f5f7] text-[#0c0d10]'
+                    : g === 'Upcoming'
+                    ? 'bg-[#e6a23c]/15 text-[#f3bd63] border border-[#e6a23c]/30 hover:bg-[#e6a23c]/25'
                     : 'bg-[#1b1e25]/90 text-[#f4f5f7] hover:bg-[#272b35]'
                 }`}
               >
+                {g === 'Upcoming' && <CalendarClock className="w-3.5 h-3.5" />}
                 {g}
               </button>
             );
@@ -199,36 +233,144 @@ export function PublicYouTubeHome({
         </div>
       )}
 
+      {/* Upcoming Movies Showcase Shelf */}
+      {showUpcomingShelf && (
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-[#f4f5f7] inline-flex items-center gap-2">
+              <CalendarClock className="w-5 h-5 text-[#e6a23c]" />
+              Upcoming Movies
+            </h2>
+            <button
+              type="button"
+              onClick={() => setSelectedGenre('Upcoming')}
+              className="text-xs font-medium text-[#9ea3ae] hover:text-[#f4f5f7] cursor-pointer"
+            >
+              View all ({upcomingMovies.length})
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-5 gap-y-6">
+            {upcomingMovies.map((movie) => {
+              const releaseLabel = formatReleaseDate(movie.expectedReleaseDate);
+              const isAnnouncementOnly = movie.mimeType === 'video/upcoming';
+              const isStarred = starredIds.has(movie.id);
+              return (
+                <article key={movie.id} className="group flex flex-col">
+                  <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#14161b] border border-[#e6a23c]/25 mb-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onSelectMovie(movie)}
+                      className="w-full h-full block text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[#e6a23c]"
+                      aria-label={`Preview upcoming movie ${movie.title}`}
+                    >
+                      <DriveImage
+                        driveFileId={movie.posterDriveFileId || movie.driveFileId}
+                        posterUrl={movie.posterUrl}
+                        alt={movie.title}
+                        seed={movie.driveFileId || movie.title}
+                        token={token}
+                        className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20" />
+                      {!isAnnouncementOnly && (
+                        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="w-11 h-11 rounded-full bg-[#e6a23c] text-[#0c0d10] flex items-center justify-center shadow-xl">
+                            <Play className="w-5 h-5 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                      )}
+                    </button>
+
+                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/80 border border-[#e6a23c]/40 text-[#f3bd63] text-[10px] font-semibold uppercase tracking-wide">
+                      <CalendarClock className="w-3 h-3" />
+                      Coming Soon
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleStar(movie);
+                      }}
+                      className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-sm transition-all cursor-pointer ${
+                        isStarred
+                          ? 'bg-[#e5484d] text-white opacity-100'
+                          : 'bg-black/55 text-white/90 hover:bg-black/80 opacity-0 group-hover:opacity-100'
+                      }`}
+                      aria-label={
+                        isStarred ? `Remove ${movie.title} from starred` : `Star ${movie.title}`
+                      }
+                    >
+                      <Star className={`w-4 h-4 ${isStarred ? 'fill-current' : ''}`} />
+                    </button>
+
+                    {releaseLabel && (
+                      <span className="absolute bottom-2 right-2 bg-black/85 text-[#f4f5f7] text-[11px] font-medium px-2 py-0.5 rounded">
+                        {releaseLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectMovie(movie)}
+                    className="text-left font-display text-[15px] font-semibold text-[#f4f5f7] group-hover:text-white leading-snug line-clamp-2 cursor-pointer"
+                  >
+                    {movie.title}
+                  </button>
+                  <p className="text-xs text-[#9ea3ae] mt-0.5 truncate">
+                    {movie.genre} · {releaseLabel ? `Expected ${releaseLabel}` : movie.releaseYear}
+                    {!isAnnouncementOnly ? ' · Teaser available' : ''}
+                  </p>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Now Streaming Heading (when Upcoming shelf is also shown above) */}
+      {showUpcomingShelf && streamingMovies.length > 0 && (
+        <h2 className="font-display text-lg sm:text-xl font-bold text-[#f4f5f7]">
+          Now Streaming
+        </h2>
+      )}
+
       {/* Responsive 16:9 YouTube Video Grid */}
       {filtered.length === 0 ? (
-        <div className="py-20 text-center space-y-2">
-          {mode === 'starred' ? (
-            <>
-              <Star className="w-9 h-9 text-[#6c727f] mx-auto" />
-              <p className="font-display text-lg font-semibold text-[#f4f5f7]">
-                No starred movies yet
-              </p>
-              <p className="text-sm text-[#9ea3ae]">
-                Tap the star icon on any movie to save it here for later.
-              </p>
-            </>
-          ) : (
-            <>
-              <Film className="w-9 h-9 text-[#6c727f] mx-auto" />
-              <p className="font-display text-lg font-semibold text-[#f4f5f7]">
-                No matching movies
-              </p>
-              <p className="text-sm text-[#9ea3ae]">
-                Try a different search keyword or genre filter.
-              </p>
-            </>
-          )}
-        </div>
+        showUpcomingShelf ? null : (
+          <div className="py-20 text-center space-y-2">
+            {mode === 'starred' ? (
+              <>
+                <Star className="w-9 h-9 text-[#6c727f] mx-auto" />
+                <p className="font-display text-lg font-semibold text-[#f4f5f7]">
+                  No starred movies yet
+                </p>
+                <p className="text-sm text-[#9ea3ae]">
+                  Tap the star icon on any movie to save it here for later.
+                </p>
+              </>
+            ) : (
+              <>
+                <Film className="w-9 h-9 text-[#6c727f] mx-auto" />
+                <p className="font-display text-lg font-semibold text-[#f4f5f7]">
+                  No matching movies
+                </p>
+                <p className="text-sm text-[#9ea3ae]">
+                  Try a different search keyword or genre filter.
+                </p>
+              </>
+            )}
+          </div>
+        )
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-5 gap-y-8">
           {filtered.map((movie) => {
             const uploadedDate = movie.createdAt?.toDate() ?? null;
             const isStarred = starredIds.has(movie.id);
+            const releaseLabel = movie.isUpcoming
+              ? formatReleaseDate(movie.expectedReleaseDate)
+              : '';
             return (
               <article key={movie.id} className="group flex flex-col">
                 <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-[#14161b] border border-white/[0.06] mb-3">
@@ -253,6 +395,13 @@ export function PublicYouTubeHome({
                     </div>
                   </button>
 
+                  {movie.isUpcoming && (
+                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/80 border border-[#e6a23c]/40 text-[#f3bd63] text-[10px] font-semibold uppercase tracking-wide">
+                      <CalendarClock className="w-3 h-3" />
+                      Upcoming
+                    </span>
+                  )}
+
                   {/* Star / Favorite button */}
                   <button
                     type="button"
@@ -270,12 +419,16 @@ export function PublicYouTubeHome({
                     <Star className={`w-4 h-4 ${isStarred ? 'fill-current' : ''}`} />
                   </button>
 
-                  {/* Subtle bottom-right duration stamp */}
-                  {movie.durationSeconds > 0 && (
+                  {/* Subtle bottom-right duration or release date stamp */}
+                  {movie.durationSeconds > 0 ? (
                     <span className="absolute bottom-2 right-2 bg-black/82 text-[#f4f5f7] text-[11px] font-medium font-mono tabular-nums px-1.5 py-0.5 rounded">
                       {formatDuration(movie.durationSeconds)}
                     </span>
-                  )}
+                  ) : releaseLabel ? (
+                    <span className="absolute bottom-2 right-2 bg-black/82 text-[#f3bd63] text-[11px] font-medium px-1.5 py-0.5 rounded">
+                      {releaseLabel}
+                    </span>
+                  ) : null}
                 </div>
 
                 {/* YouTube-style card footer */}
@@ -296,7 +449,11 @@ export function PublicYouTubeHome({
                       {movie.maxQuality ? ` · ${movie.maxQuality}–360p` : ''}
                     </p>
                     <p className="text-xs text-[#9ea3ae] tabular-nums mt-0.5">
-                      {movie.viewCount} views · {formatRelativeDate(uploadedDate)}
+                      {movie.isUpcoming
+                        ? releaseLabel
+                          ? `Expected ${releaseLabel}`
+                          : 'Coming soon'
+                        : `${movie.viewCount} views · ${formatRelativeDate(uploadedDate)}`}
                     </p>
                   </div>
                 </div>

@@ -38,9 +38,23 @@ interface CinemaVideoPlayerProps {
   onScreenAdjustChange?: (next: ScreenAdjustState) => void;
   onDurationDetected?: (seconds: number) => void;
   onSwitchToEmbed?: () => void;
+  onAutoFallback?: () => void;
 }
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+
+type WebkitVideoElement = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void;
+};
+
+type WebkitDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
+type WebkitDivElement = HTMLDivElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
 
 export function CinemaVideoPlayer({
   src,
@@ -52,10 +66,17 @@ export function CinemaVideoPlayer({
   onScreenAdjustChange,
   onDurationDetected,
   onSwitchToEmbed,
+  onAutoFallback,
 }: CinemaVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const seekFlashTimerRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'center' | 'right' }>({
+    time: 0,
+    side: 'center',
+  });
+  const fallbackFiredRef = useRef(false);
 
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -65,23 +86,29 @@ export function CinemaVideoPlayer({
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isNativeFs, setIsNativeFs] = useState(false);
+  const [isPseudoFs, setIsPseudoFs] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [volumeOpen, setVolumeOpen] = useState(false);
   const [internalAdjust, setInternalAdjust] = useState<ScreenAdjustState>(DEFAULT_SCREEN_ADJUST);
   const [useNativeControls, setUseNativeControls] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [seekFlash, setSeekFlash] = useState<{ side: 'left' | 'right'; text: string } | null>(null);
+
+  const isFullscreen = isNativeFs || isPseudoFs;
 
   const activeAdjust = screenAdjust ?? internalAdjust;
   const setActiveAdjust = (next: ScreenAdjustState) => {
     if (onScreenAdjustChange) onScreenAdjustChange(next);
     else setInternalAdjust(next);
   };
-  const anyMenuOpen = settingsOpen || adjustOpen;
+  const anyMenuOpen = settingsOpen || adjustOpen || volumeOpen;
 
   // Reset state whenever source changes
   useEffect(() => {
+    fallbackFiredRef.current = false;
     setPlaying(false);
     setWaiting(false);
     setCurrentTime(0);
@@ -90,16 +117,49 @@ export function CinemaVideoPlayer({
     setErrorMsg(null);
     setSettingsOpen(false);
     setAdjustOpen(false);
+    setVolumeOpen(false);
     setControlsVisible(true);
   }, [src, mimeType]);
 
-  // Listen to fullscreen changes
+  // Listen to fullscreen changes (standard + webkit)
   useEffect(() => {
+    const doc = document as WebkitDocument;
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+      setIsNativeFs(active);
+      if (!active) setIsPseudoFs(false);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isPseudoFs) {
+        setIsPseudoFs(false);
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange as EventListener);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange as EventListener);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [isPseudoFs]);
+
+  // Lock page scroll while in CSS cinema fullscreen fallback
+  useEffect(() => {
+    if (!isPseudoFs) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [isPseudoFs]);
+
+  // Clean up timers
+  useEffect(() => {
+    return () => {
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+      if (seekFlashTimerRef.current) window.clearTimeout(seekFlashTimerRef.current);
+    };
   }, []);
 
   // Auto-hide controls while playing
@@ -109,7 +169,7 @@ export function CinemaVideoPlayer({
     if (playing && !anyMenuOpen) {
       hideTimerRef.current = window.setTimeout(() => {
         setControlsVisible(false);
-      }, 2800);
+      }, 3000);
     }
   }, [playing, anyMenuOpen]);
 
@@ -125,6 +185,14 @@ export function CinemaVideoPlayer({
     };
   }, [playing, anyMenuOpen, scheduleHideControls]);
 
+  const flashSeek = useCallback((side: 'left' | 'right', text: string) => {
+    if (seekFlashTimerRef.current) window.clearTimeout(seekFlashTimerRef.current);
+    setSeekFlash({ side, text });
+    seekFlashTimerRef.current = window.setTimeout(() => {
+      setSeekFlash(null);
+    }, 650);
+  }, []);
+
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video || errorMsg) return;
@@ -139,12 +207,24 @@ export function CinemaVideoPlayer({
     }
   }, [errorMsg]);
 
-  const seekBy = useCallback((deltaSeconds: number) => {
-    const video = videoRef.current;
-    if (!video || !Number.isFinite(video.duration)) return;
-    video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + deltaSeconds));
-    scheduleHideControls();
-  }, [scheduleHideControls]);
+  const seekBy = useCallback(
+    (deltaSeconds: number, showOverlay = false) => {
+      const video = videoRef.current;
+      if (!video) return;
+      const maxTime = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Number.MAX_SAFE_INTEGER;
+      const next = Math.max(0, Math.min(maxTime, video.currentTime + deltaSeconds));
+      video.currentTime = next;
+      setCurrentTime(next);
+      if (showOverlay) {
+        flashSeek(
+          deltaSeconds < 0 ? 'left' : 'right',
+          deltaSeconds < 0 ? `${deltaSeconds}s` : `+${deltaSeconds}s`
+        );
+      }
+      scheduleHideControls();
+    },
+    [scheduleHideControls, flashSeek]
+  );
 
   const handleSeekChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const video = videoRef.current;
@@ -152,6 +232,7 @@ export function CinemaVideoPlayer({
     if (!video || !Number.isFinite(nextTime)) return;
     video.currentTime = nextTime;
     setCurrentTime(nextTime);
+    scheduleHideControls();
   };
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -162,6 +243,7 @@ export function CinemaVideoPlayer({
     video.muted = nextVol === 0;
     setVolume(nextVol);
     setMuted(nextVol === 0);
+    scheduleHideControls();
   };
 
   const toggleMute = useCallback(() => {
@@ -174,7 +256,8 @@ export function CinemaVideoPlayer({
       video.volume = 0.8;
       setVolume(0.8);
     }
-  }, [muted, volume]);
+    scheduleHideControls();
+  }, [muted, volume, scheduleHideControls]);
 
   const handleSpeedChange = (rate: number) => {
     const video = videoRef.current;
@@ -185,14 +268,62 @@ export function CinemaVideoPlayer({
   };
 
   const toggleFullscreen = useCallback(() => {
-    const el = containerRef.current;
+    const el = containerRef.current as WebkitDivElement | null;
+    const doc = document as WebkitDocument;
     if (!el) return;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-    } else {
-      void el.requestFullscreen?.().catch(() => {});
+
+    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+      if (document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      } else {
+        void doc.webkitExitFullscreen?.();
+      }
+      return;
     }
-  }, []);
+
+    if (isPseudoFs) {
+      setIsPseudoFs(false);
+      return;
+    }
+
+    const attempt = el.requestFullscreen
+      ? el.requestFullscreen()
+      : el.webkitRequestFullscreen
+      ? Promise.resolve(el.webkitRequestFullscreen())
+      : null;
+
+    if (attempt) {
+      attempt
+        .then(() => {
+          // Try locking landscape on mobile fullscreen when supported
+          const orientation = (screen as Screen & { orientation?: { lock?: (mode: string) => Promise<void> } }).orientation;
+          void orientation?.lock?.('landscape').catch(() => {});
+        })
+        .catch(() => {
+          const v = videoRef.current as WebkitVideoElement | null;
+          if (v?.webkitEnterFullscreen) {
+            try {
+              v.webkitEnterFullscreen();
+              return;
+            } catch {
+              // fall through to CSS fullscreen
+            }
+          }
+          setIsPseudoFs(true);
+        });
+    } else {
+      const v = videoRef.current as WebkitVideoElement | null;
+      if (v?.webkitEnterFullscreen) {
+        try {
+          v.webkitEnterFullscreen();
+          return;
+        } catch {
+          // fall through to CSS fullscreen
+        }
+      }
+      setIsPseudoFs(true);
+    }
+  }, [isPseudoFs]);
 
   const togglePiP = async () => {
     const video = videoRef.current;
@@ -208,6 +339,47 @@ export function CinemaVideoPlayer({
     }
   };
 
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLVideoElement>) => {
+    if (useNativeControls) return;
+    if (anyMenuOpen) {
+      setSettingsOpen(false);
+      setAdjustOpen(false);
+      setVolumeOpen(false);
+      return;
+    }
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+    const side: 'left' | 'center' | 'right' =
+      relX < 0.35 ? 'left' : relX > 0.65 ? 'right' : 'center';
+
+    if (e.pointerType === 'touch') {
+      const now = Date.now();
+      if (now - lastTapRef.current.time < 300 && lastTapRef.current.side === side) {
+        if (side === 'left') {
+          seekBy(-10, true);
+        } else if (side === 'right') {
+          seekBy(10, true);
+        } else {
+          toggleFullscreen();
+        }
+        lastTapRef.current = { time: 0, side: 'center' };
+        return;
+      }
+      lastTapRef.current = { time: now, side };
+      // Toggle controls visibility on single touch tap when playing
+      if (playing && controlsVisible) {
+        setControlsVisible(false);
+      } else {
+        scheduleHideControls();
+      }
+      return;
+    }
+
+    // Desktop mouse click toggles play/pause
+    togglePlay();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     switch (e.key.toLowerCase()) {
@@ -219,12 +391,12 @@ export function CinemaVideoPlayer({
       case 'arrowleft':
       case 'j':
         e.preventDefault();
-        seekBy(-10);
+        seekBy(-10, true);
         break;
       case 'arrowright':
       case 'l':
         e.preventDefault();
-        seekBy(10);
+        seekBy(10, true);
         break;
       case 'm':
         e.preventDefault();
@@ -237,20 +409,22 @@ export function CinemaVideoPlayer({
       case 'arrowup':
         e.preventDefault();
         if (videoRef.current) {
-          const next = Math.min(1, volume + 0.1);
+          const next = Math.min(1, Number((volume + 0.1).toFixed(2)));
           videoRef.current.volume = next;
           videoRef.current.muted = false;
           setVolume(next);
           setMuted(false);
+          scheduleHideControls();
         }
         break;
       case 'arrowdown':
         e.preventDefault();
         if (videoRef.current) {
-          const next = Math.max(0, volume - 0.1);
+          const next = Math.max(0, Number((volume - 0.1).toFixed(2)));
           videoRef.current.volume = next;
           setVolume(next);
           setMuted(next === 0);
+          scheduleHideControls();
         }
         break;
     }
@@ -271,14 +445,17 @@ export function CinemaVideoPlayer({
     mimeType.startsWith('video/') &&
     mimeType !== 'video/external-link' &&
     mimeType !== 'video/google-drive' &&
+    mimeType !== 'video/terabox' &&
     mimeType !== 'video/youtube' &&
-    mimeType !== 'video/vimeo'
+    mimeType !== 'video/vimeo' &&
+    mimeType !== 'video/upcoming'
       ? mimeType
       : undefined;
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
   const pipSupported = typeof document !== 'undefined' && Boolean(document.pictureInPictureEnabled);
+  const volumePercent = muted ? 0 : Math.round(volume * 100);
 
   return (
     <div
@@ -289,7 +466,11 @@ export function CinemaVideoPlayer({
       onMouseLeave={() => {
         if (playing && !anyMenuOpen) setControlsVisible(false);
       }}
-      className="relative w-full h-full bg-black select-none group focus:outline-none overflow-hidden"
+      className={`${
+        isPseudoFs
+          ? 'fixed inset-0 z-[100] w-screen h-[100dvh] rounded-none border-0'
+          : 'relative w-full h-full'
+      } bg-black select-none group focus:outline-none overflow-hidden touch-manipulation`}
       aria-label={`Video player: ${title}`}
     >
       <video
@@ -299,18 +480,18 @@ export function CinemaVideoPlayer({
         playsInline
         preload="metadata"
         controls={useNativeControls}
-        onClick={() => {
-          if (!useNativeControls) {
-            if (anyMenuOpen) {
-              setSettingsOpen(false);
-              setAdjustOpen(false);
-            } else {
-              togglePlay();
-            }
+        onPointerUp={handleStagePointerUp}
+        onDoubleClick={(e) => {
+          if (useNativeControls) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+          if (relX < 0.35) {
+            seekBy(-10, true);
+          } else if (relX > 0.65) {
+            seekBy(10, true);
+          } else {
+            toggleFullscreen();
           }
-        }}
-        onDoubleClick={() => {
-          if (!useNativeControls) toggleFullscreen();
         }}
         onPlay={() => {
           setPlaying(true);
@@ -336,6 +517,11 @@ export function CinemaVideoPlayer({
         onError={() => {
           setWaiting(false);
           setPlaying(false);
+          if (onAutoFallback && !fallbackFiredRef.current) {
+            fallbackFiredRef.current = true;
+            onAutoFallback();
+            return;
+          }
           setErrorMsg(
             'This link could not play directly in the built-in video player. The host may return a webpage instead of a direct video stream, or use an unsupported codec.'
           );
@@ -347,28 +533,85 @@ export function CinemaVideoPlayer({
         <source src={src} />
       </video>
 
+      {/* Double-tap seek feedback ripple */}
+      {seekFlash && (
+        <div
+          className={`pointer-events-none absolute inset-y-0 w-1/3 flex items-center justify-center z-20 ${
+            seekFlash.side === 'left' ? 'left-0' : 'right-0'
+          }`}
+        >
+          <div className="flex flex-col items-center gap-1 px-4 py-3 rounded-full bg-black/65 backdrop-blur-sm border border-white/15 text-white animate-pulse">
+            {seekFlash.side === 'left' ? (
+              <RotateCcw className="w-6 h-6" />
+            ) : (
+              <RotateCw className="w-6 h-6" />
+            )}
+            <span className="font-mono text-xs font-semibold tabular-nums">{seekFlash.text}</span>
+          </div>
+        </div>
+      )}
+
       {/* Buffering spinner */}
       {waiting && !errorMsg && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 z-10">
           <Loader2 className="w-10 h-10 text-white animate-spin" />
         </div>
       )}
 
-      {/* Center play button when paused (custom controls mode) */}
-      {!useNativeControls && !playing && !waiting && !errorMsg && (
-        <button
-          type="button"
-          onClick={togglePlay}
-          aria-label="Play video"
-          className="absolute inset-0 m-auto w-16 h-16 rounded-full bg-black/65 hover:bg-[#e5484d] border border-white/20 text-white flex items-center justify-center transition-colors shadow-2xl cursor-pointer"
+      {/* Center playback & quick seek overlay (visible when paused, or when controls are shown on touch/mobile) */}
+      {!useNativeControls && !errorMsg && !waiting && (
+        <div
+          className={`pointer-events-none absolute inset-0 flex items-center justify-center gap-5 sm:gap-9 z-10 transition-opacity duration-200 ${
+            !playing || controlsVisible ? 'opacity-100' : 'opacity-0'
+          } ${playing ? 'sm:hidden' : ''}`}
         >
-          <Play className="w-7 h-7 fill-current ml-0.5" />
-        </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              seekBy(-10, true);
+            }}
+            aria-label="Rewind 10 seconds"
+            className="pointer-events-auto flex flex-col items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white active:scale-95 transition-all cursor-pointer"
+          >
+            <RotateCcw className="w-5 h-5" />
+            <span className="font-mono text-[9px] font-semibold leading-none mt-0.5">-10</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlay();
+            }}
+            aria-label={playing ? 'Pause video' : 'Play video'}
+            className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/65 hover:bg-[#e5484d] border border-white/20 text-white flex items-center justify-center transition-colors shadow-2xl active:scale-95 cursor-pointer"
+          >
+            {playing ? (
+              <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
+            ) : (
+              <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-current ml-0.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              seekBy(10, true);
+            }}
+            aria-label="Forward 10 seconds"
+            className="pointer-events-auto flex flex-col items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white active:scale-95 transition-all cursor-pointer"
+          >
+            <RotateCw className="w-5 h-5" />
+            <span className="font-mono text-[9px] font-semibold leading-none mt-0.5">+10</span>
+          </button>
+        </div>
       )}
 
       {/* Friendly error state with fallback actions */}
       {errorMsg && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0c0d10]/94 p-6 text-center space-y-4">
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0c0d10]/94 p-5 sm:p-6 text-center space-y-4">
           <AlertCircle className="w-10 h-10 text-[#e5484d]" />
           <div className="max-w-md space-y-1.5">
             <p className="font-display text-base font-semibold text-[#f4f5f7]">
@@ -412,15 +655,15 @@ export function CinemaVideoPlayer({
         </div>
       )}
 
-      {/* Chrome-inspired bottom control bar */}
+      {/* Chrome-inspired all-device bottom control bar */}
       {!useNativeControls && !errorMsg && (
         <div
-          className={`absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-10 pb-2.5 px-3 sm:px-4 transition-opacity duration-200 ${
+          className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/65 to-transparent pt-10 pb-[max(0.625rem,env(safe-area-inset-bottom))] px-2.5 sm:px-4 transition-opacity duration-200 ${
             controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
         >
           {/* Timeline seek bar */}
-          <div className="relative h-5 flex items-center group/seek">
+          <div className="relative h-6 flex items-center group/seek">
             <div className="w-full h-1 group-hover/seek:h-1.5 transition-all rounded-full bg-white/25 overflow-hidden relative">
               <div
                 className="absolute inset-y-0 left-0 bg-white/40"
@@ -444,44 +687,59 @@ export function CinemaVideoPlayer({
           </div>
 
           {/* Control buttons */}
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+          <div className="flex items-center justify-between gap-1 sm:gap-2 pt-0.5">
+            <div className="flex items-center gap-0.5 sm:gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={togglePlay}
                 aria-label={playing ? 'Pause' : 'Play'}
-                className="p-1.5 text-white hover:bg-white/10 rounded-md cursor-pointer"
+                className="inline-flex items-center justify-center min-w-[34px] min-h-[34px] p-1.5 text-white hover:bg-white/10 rounded-md cursor-pointer"
               >
-                {playing ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
+                {playing ? (
+                  <Pause className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                ) : (
+                  <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                )}
               </button>
 
+              {/* Backward 10s — ALWAYS visible on all devices */}
               <button
                 type="button"
-                onClick={() => seekBy(-10)}
+                onClick={() => seekBy(-10, true)}
                 aria-label="Rewind 10 seconds"
-                className="hidden sm:inline-flex p-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
+                className="inline-flex items-center justify-center min-w-[34px] min-h-[34px] p-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
                 title="Back 10s"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
 
+              {/* Forward 10s — ALWAYS visible on all devices */}
               <button
                 type="button"
-                onClick={() => seekBy(10)}
+                onClick={() => seekBy(10, true)}
                 aria-label="Forward 10 seconds"
-                className="hidden sm:inline-flex p-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
+                className="inline-flex items-center justify-center min-w-[34px] min-h-[34px] p-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
                 title="Forward 10s"
               >
                 <RotateCw className="w-4 h-4" />
               </button>
 
-              {/* Volume */}
-              <div className="flex items-center gap-1">
+              {/* Volume: inline slider on sm+, expandable popover on mobile */}
+              <div className="relative flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={toggleMute}
-                  aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
-                  className="p-1.5 text-white hover:bg-white/10 rounded-md cursor-pointer"
+                  onClick={() => {
+                    if (window.matchMedia('(max-width: 639px)').matches) {
+                      setSettingsOpen(false);
+                      setAdjustOpen(false);
+                      setVolumeOpen((p) => !p);
+                    } else {
+                      toggleMute();
+                    }
+                  }}
+                  aria-label={muted || volume === 0 ? 'Unmute / Volume' : 'Mute / Volume'}
+                  aria-expanded={volumeOpen}
+                  className="inline-flex items-center justify-center min-w-[34px] min-h-[34px] p-1.5 text-white hover:bg-white/10 rounded-md cursor-pointer"
                 >
                   {muted || volume === 0 ? (
                     <VolumeX className="w-4 h-4" />
@@ -489,6 +747,38 @@ export function CinemaVideoPlayer({
                     <Volume2 className="w-4 h-4" />
                   )}
                 </button>
+
+                {/* Mobile volume slider popover */}
+                {volumeOpen && (
+                  <div className="sm:hidden absolute left-0 bottom-11 bg-[#14161b]/96 backdrop-blur-md border border-white/15 rounded-xl shadow-2xl px-3 py-2.5 flex items-center gap-2.5 z-30 min-w-[180px]">
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      aria-label={muted ? 'Unmute' : 'Mute'}
+                      className="text-white/90 hover:text-white shrink-0 cursor-pointer"
+                    >
+                      {muted || volume === 0 ? (
+                        <VolumeX className="w-4 h-4" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={muted ? 0 : volume}
+                      onChange={handleVolumeChange}
+                      aria-label="Volume level"
+                      className="flex-1 accent-[#e5484d] cursor-pointer"
+                    />
+                    <span className="font-mono text-[11px] text-[#d6d9e0] tabular-nums w-8 text-right">
+                      {volumePercent}%
+                    </span>
+                  </div>
+                )}
+
                 <input
                   type="range"
                   min={0}
@@ -497,17 +787,21 @@ export function CinemaVideoPlayer({
                   value={muted ? 0 : volume}
                   onChange={handleVolumeChange}
                   aria-label="Volume"
-                  className="hidden sm:block w-16 accent-[#e5484d] cursor-pointer"
+                  className="hidden sm:block w-16 md:w-20 accent-[#e5484d] cursor-pointer"
                 />
               </div>
 
               {/* Timestamp */}
-              <span className="font-mono text-[11px] sm:text-xs text-white/90 tabular-nums pl-1 whitespace-nowrap">
-                {formatDuration(Math.floor(currentTime))} / {duration > 0 ? formatDuration(Math.floor(duration)) : '0:00'}
+              <span className="font-mono text-[10px] sm:text-xs text-white/90 tabular-nums pl-0.5 sm:pl-1 whitespace-nowrap truncate">
+                {formatDuration(Math.floor(currentTime))}
+                <span className="hidden xs:inline sm:inline">
+                  {' / '}
+                  {duration > 0 ? formatDuration(Math.floor(duration)) : '0:00'}
+                </span>
               </span>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0 relative">
+            <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 relative">
               {/* Quick Screen Fit cycle button */}
               <button
                 type="button"
@@ -519,14 +813,14 @@ export function CinemaVideoPlayer({
                 }
                 aria-label={`Screen fit: ${getFitModeLabel(activeAdjust.fitMode)}`}
                 title="Cycle screen fit (Fit / Fill / Stretch / 125% / 150%)"
-                className={`inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-md cursor-pointer transition-colors ${
+                className={`inline-flex items-center justify-center gap-1 min-w-[34px] min-h-[34px] px-1.5 sm:px-2 py-1.5 text-[11px] font-medium rounded-md cursor-pointer transition-colors ${
                   activeAdjust.fitMode !== 'contain'
                     ? 'bg-[#e5484d]/30 text-white'
                     : 'text-white/90 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span className="hidden xs:inline sm:inline">{getFitModeLabel(activeAdjust.fitMode)}</span>
+                <span className="hidden md:inline">{getFitModeLabel(activeAdjust.fitMode)}</span>
               </button>
 
               {/* Screen Adjustment popover button */}
@@ -534,11 +828,12 @@ export function CinemaVideoPlayer({
                 type="button"
                 onClick={() => {
                   setSettingsOpen(false);
+                  setVolumeOpen(false);
                   setAdjustOpen((p) => !p);
                 }}
                 aria-label="Screen adjustments"
                 title="Screen fit, aspect ratio, rotation, brightness & contrast"
-                className={`inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-md cursor-pointer transition-colors ${
+                className={`inline-flex items-center justify-center gap-1 min-w-[34px] min-h-[34px] px-1.5 sm:px-2 py-1.5 text-xs rounded-md cursor-pointer transition-colors ${
                   adjustOpen || isScreenAdjustModified(activeAdjust)
                     ? 'bg-[#e5484d]/30 text-white'
                     : 'text-white/90 hover:text-white hover:bg-white/10'
@@ -561,14 +856,15 @@ export function CinemaVideoPlayer({
                 type="button"
                 onClick={() => {
                   setAdjustOpen(false);
+                  setVolumeOpen(false);
                   setSettingsOpen((p) => !p);
                 }}
                 aria-label="Playback settings"
-                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 min-w-[34px] min-h-[34px] px-1.5 sm:px-2 py-1.5 text-xs text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
               >
                 <Settings className="w-4 h-4" />
                 {playbackRate !== 1 && (
-                  <span className="font-mono text-[11px]">{playbackRate}×</span>
+                  <span className="font-mono text-[10px] sm:text-[11px]">{playbackRate}×</span>
                 )}
               </button>
 
@@ -623,7 +919,7 @@ export function CinemaVideoPlayer({
                   type="button"
                   onClick={() => void togglePiP()}
                   aria-label="Picture in Picture"
-                  className="hidden sm:inline-flex p-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
+                  className="hidden sm:inline-flex items-center justify-center min-w-[34px] min-h-[34px] p-1.5 text-white/90 hover:text-white hover:bg-white/10 rounded-md cursor-pointer"
                   title="Picture in Picture"
                 >
                   <PictureInPicture2 className="w-4 h-4" />
@@ -634,7 +930,7 @@ export function CinemaVideoPlayer({
                 type="button"
                 onClick={toggleFullscreen}
                 aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                className="p-1.5 text-white hover:bg-white/10 rounded-md cursor-pointer"
+                className="inline-flex items-center justify-center min-w-[34px] min-h-[34px] p-1.5 text-white hover:bg-white/10 rounded-md cursor-pointer"
                 title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               >
                 {isFullscreen ? (

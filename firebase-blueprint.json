@@ -209,6 +209,10 @@
           "type": "string",
           "maxLength": 50000
         },
+        "extraLinks": {
+          "type": "array",
+          "description": "Additional watch links/mirrors (up to 10 objects with label, url, mimeType)."
+        },
         "posterDriveFileId": {
           "type": "string",
           "maxLength": 128
@@ -242,6 +246,14 @@
         },
         "isPublicShared": {
           "type": "boolean"
+        },
+        "isUpcoming": {
+          "type": "boolean"
+        },
+        "expectedReleaseDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$"
         },
         "tags": {
           "type": "array"

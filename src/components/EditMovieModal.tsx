@@ -5,11 +5,18 @@ import {
   MOVIE_RATINGS,
   MOVIE_VISIBILITIES,
   type MovieGenre,
+  type MovieLinkItem,
   type MovieRating,
   type MovieRecord,
   type MovieVisibility,
 } from '../types';
 import { FolderPickerModal } from './FolderPickerModal';
+import {
+  MultiLinksEditor,
+  extraLinksToDraft,
+  validateAndBuildExtraLinks,
+  type DraftExtraLink,
+} from './MultiLinksEditor';
 import {
   isExternalLinkMovie,
   isValidSafePosterUrl,
@@ -33,10 +40,13 @@ interface EditMovieModalProps {
       rating: MovieRating;
       visibility: MovieVisibility;
       featured: boolean;
+      isUpcoming: boolean;
+      expectedReleaseDate: string;
       tags: string[];
       driveFolderId: string;
       driveFolderName: string;
       driveWebViewLink?: string;
+      extraLinks?: MovieLinkItem[];
       posterUrl?: string;
       mimeType?: string;
     }
@@ -63,12 +73,15 @@ export function EditMovieModal({
   const [rating, setRating] = useState<MovieRating>('Unrated');
   const [visibility, setVisibility] = useState<MovieVisibility>('published');
   const [featured, setFeatured] = useState(false);
+  const [isUpcoming, setIsUpcoming] = useState(false);
+  const [expectedReleaseDate, setExpectedReleaseDate] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [folderId, setFolderId] = useState('root');
   const [folderName, setFolderName] = useState('My Drive');
   const [watchUrl, setWatchUrl] = useState('');
   const [posterUrl, setPosterUrl] = useState('');
   const [playerMode, setPlayerMode] = useState<PlayModeOverride>('auto');
+  const [extraLinks, setExtraLinks] = useState<DraftExtraLink[]>([]);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -87,11 +100,14 @@ export function EditMovieModal({
     setRating(movie.rating);
     setVisibility(movie.visibility);
     setFeatured(movie.featured);
+    setIsUpcoming(Boolean(movie.isUpcoming));
+    setExpectedReleaseDate(movie.expectedReleaseDate || '');
     setTagsInput(movie.tags.join(', '));
     setFolderId(movie.driveFolderId || 'root');
     setFolderName(movie.driveFolderName || 'My Drive');
     setWatchUrl(movie.driveWebViewLink || '');
     setPosterUrl(movie.posterUrl || '');
+    setExtraLinks(extraLinksToDraft(movie.extraLinks));
     if (movie.mimeType === 'video/redirect') {
       setPlayerMode('redirect');
     } else if (movie.mimeType === 'video/external-link') {
@@ -148,6 +164,12 @@ export function EditMovieModal({
       return;
     }
 
+    const builtExtras = validateAndBuildExtraLinks(extraLinks);
+    if (!builtExtras.ok) {
+      setUrlError(builtExtras.error);
+      return;
+    }
+
     const tags = tagsInput
       .split(',')
       .map((t) => t.trim())
@@ -168,9 +190,12 @@ export function EditMovieModal({
       rating,
       visibility,
       featured,
+      isUpcoming,
+      expectedReleaseDate: isUpcoming ? expectedReleaseDate : '',
       tags,
       driveFolderId: folderId,
       driveFolderName: folderName,
+      extraLinks: builtExtras.links,
       ...(validatedWatchLink !== undefined ? { driveWebViewLink: validatedWatchLink } : {}),
       ...(posterUrl.trim() ? { posterUrl: posterUrl.trim() } : {}),
       ...(nextMimeType !== undefined ? { mimeType: nextMimeType } : {}),
@@ -405,6 +430,17 @@ export function EditMovieModal({
               </div>
             )}
 
+            <MultiLinksEditor
+              links={extraLinks}
+              onChange={(next) => {
+                setExtraLinks(next);
+                setUrlError(null);
+              }}
+              startServerNumber={movie.mimeType === 'video/upcoming' ? 1 : 2}
+              disabled={saving}
+            />
+            {urlError && !isOnlineLink && <p className="text-xs text-[#ffd5d6]">{urlError}</p>}
+
             <div>
               <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
                 Tags (comma separated, up to 8)
@@ -418,15 +454,41 @@ export function EditMovieModal({
               />
             </div>
 
-            <label className="flex items-center gap-3 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={featured}
-                onChange={(e) => setFeatured(e.target.checked)}
-                className="w-4 h-4 accent-[#e5484d] rounded"
-              />
-              <span className="text-sm text-[#f4f5f7]">Feature this movie in the library hero banner</span>
-            </label>
+            <div className="space-y-3">
+              <label className="flex items-center gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={isUpcoming}
+                  onChange={(e) => setIsUpcoming(e.target.checked)}
+                  className="w-4 h-4 accent-[#e5484d] rounded"
+                />
+                <span className="text-sm text-[#f4f5f7]">Mark as Upcoming Movie (Coming Soon)</span>
+              </label>
+
+              {isUpcoming && (
+                <div className="pl-7 max-w-xs">
+                  <label className="block text-[11px] font-medium text-[#9ea3ae] mb-1">
+                    Expected Release Date (optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={expectedReleaseDate}
+                    onChange={(e) => setExpectedReleaseDate(e.target.value)}
+                    className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#f4f5f7] focus:outline-none focus:border-[#e5484d] [color-scheme:dark]"
+                  />
+                </div>
+              )}
+
+              <label className="flex items-center gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={featured}
+                  onChange={(e) => setFeatured(e.target.checked)}
+                  className="w-4 h-4 accent-[#e5484d] rounded"
+                />
+                <span className="text-sm text-[#f4f5f7]">Feature this movie in the library hero banner</span>
+              </label>
+            </div>
           </div>
 
           <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 bg-[#101216] border-t border-white/[0.08]">

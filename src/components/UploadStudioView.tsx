@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownWideNarrow,
+  CalendarClock,
   CheckCircle2,
   Film,
   FolderOpen,
@@ -42,8 +43,14 @@ import {
 } from '../lib/driveApi';
 import { createMovieRecord, upsertLinkedFolder } from '../lib/catalogApi';
 import { formatBytes, formatDuration, formatEta, titleFromFileName } from '../lib/format';
+import { generateExternalMovieFileId, isValidSafePosterUrl } from '../lib/watchLink';
 import { FolderPickerModal } from './FolderPickerModal';
 import { UploadProgressGraphic } from './UploadProgressGraphic';
+import {
+  MultiLinksEditor,
+  validateAndBuildExtraLinks,
+  type DraftExtraLink,
+} from './MultiLinksEditor';
 
 type QueueItemStatus = 'pending' | 'uploading' | 'paused' | 'poster' | 'publishing' | 'done' | 'error';
 
@@ -124,6 +131,12 @@ export function UploadStudioView({
   const [sharePublicly, setSharePublicly] = useState(true);
   const [featured, setFeatured] = useState(false);
   const [tagsInput, setTagsInput] = useState('');
+  const [isUpcoming, setIsUpcoming] = useState(false);
+  const [expectedReleaseDate, setExpectedReleaseDate] = useState('');
+  const [upcomingPosterBlob, setUpcomingPosterBlob] = useState<Blob | null>(null);
+  const [upcomingPosterPreviewUrl, setUpcomingPosterPreviewUrl] = useState<string | null>(null);
+  const [upcomingPosterUrl, setUpcomingPosterUrl] = useState('');
+  const [extraLinks, setExtraLinks] = useState<DraftExtraLink[]>([]);
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -243,7 +256,12 @@ export function UploadStudioView({
       setGlobalError('Poster must be an image file (JPG, PNG, or WebP).');
       return;
     }
-    if (!singleItem) return;
+    if (!singleItem) {
+      if (upcomingPosterPreviewUrl) URL.revokeObjectURL(upcomingPosterPreviewUrl);
+      setUpcomingPosterBlob(file);
+      setUpcomingPosterPreviewUrl(URL.createObjectURL(file));
+      return;
+    }
     if (singleItem.posterPreviewUrl) URL.revokeObjectURL(singleItem.posterPreviewUrl);
     updateItem(singleItem.id, {
       posterBlob: file,
@@ -267,6 +285,12 @@ export function UploadStudioView({
     for (const item of queue) {
       if (item.posterPreviewUrl) URL.revokeObjectURL(item.posterPreviewUrl);
     }
+    if (upcomingPosterPreviewUrl) URL.revokeObjectURL(upcomingPosterPreviewUrl);
+    setUpcomingPosterBlob(null);
+    setUpcomingPosterPreviewUrl(null);
+    setUpcomingPosterUrl('');
+    setExtraLinks([]);
+    setExpectedReleaseDate('');
     setQueue([]);
     setSingleTitle('');
     setSingleDurationH('');
@@ -411,6 +435,9 @@ export function UploadStudioView({
           ? Math.min(86400, parsedSingleDuration)
           : item.durationSeconds;
 
+      const builtExtras =
+        queueRef.current.length === 1 ? validateAndBuildExtraLinks(extraLinks) : { ok: true as const, links: [] };
+
       const newMovieId = await createMovieRecord({
         title: effectiveTitle,
         synopsis: queueRef.current.length === 1 ? synopsis.trim() : synopsis.trim(),
@@ -424,6 +451,9 @@ export function UploadStudioView({
         driveFolderId: targetFolder.id,
         driveFolderName: targetFolder.name,
         driveWebViewLink: uploadedVideo.webViewLink,
+        ...(builtExtras.ok && builtExtras.links.length > 0
+          ? { extraLinks: builtExtras.links }
+          : {}),
         posterDriveFileId,
         posterUrl,
         fileName: uploadedVideo.name,
@@ -433,6 +463,8 @@ export function UploadStudioView({
         sourceHeight: item.height,
         maxQuality: effectiveQuality,
         isPublicShared: shouldSharePublicly,
+        isUpcoming,
+        ...(isUpcoming && expectedReleaseDate ? { expectedReleaseDate } : {}),
         tags,
         uploadedByUid: user.uid,
         uploadedByEmail: user.email || undefined,
@@ -540,6 +572,13 @@ export function UploadStudioView({
       setGlobalError('Enter a movie title before uploading.');
       return;
     }
+    if (queue.length === 1) {
+      const checkExtras = validateAndBuildExtraLinks(extraLinks);
+      if (!checkExtras.ok) {
+        setGlobalError(checkExtras.error);
+        return;
+      }
+    }
 
     setGlobalError(null);
     setIsProcessing(true);
@@ -562,8 +601,117 @@ export function UploadStudioView({
     }
   };
 
+  const publishUpcomingPosterOnly = async () => {
+    const cleanTitle = singleTitle.trim();
+    if (!cleanTitle) {
+      setGlobalError('Enter a movie title before publishing.');
+      return;
+    }
+    if (upcomingPosterUrl.trim() && !isValidSafePosterUrl(upcomingPosterUrl)) {
+      setGlobalError('Poster URL must start with https:// or http://.');
+      return;
+    }
+    const builtExtras = validateAndBuildExtraLinks(extraLinks);
+    if (!builtExtras.ok) {
+      setGlobalError(builtExtras.error);
+      return;
+    }
+
+    setGlobalError(null);
+    setIsProcessing(true);
+    try {
+      let posterDriveFileId: string | undefined;
+      let posterUrl = upcomingPosterUrl.trim() || undefined;
+
+      if (upcomingPosterBlob) {
+        const safeBase = cleanTitle.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 50) || 'upcoming';
+        try {
+          const posterRes = await uploadPosterToDrive(
+            token,
+            upcomingPosterBlob,
+            `${safeBase}_poster.jpg`,
+            targetFolder.id
+          );
+          posterDriveFileId = posterRes.id;
+          if (visibility === 'published') {
+            await setDriveFilePublicReadable(token, posterRes.id).catch(() => {});
+          }
+          if (!posterUrl && posterRes.thumbnailLink) {
+            posterUrl = posterRes.thumbnailLink;
+          }
+        } catch (err) {
+          if (err instanceof DriveAuthError) {
+            onAuthExpired();
+            return;
+          }
+          onNotify(
+            'info',
+            'Poster image could not upload to Drive. Publishing upcoming entry without Drive poster.'
+          );
+        }
+      }
+
+      const tags = tagsInput
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 8);
+
+      const newMovieId = await createMovieRecord({
+        title: cleanTitle,
+        synopsis: synopsis.trim(),
+        genre,
+        releaseYear: Number(releaseYear) || new Date().getFullYear(),
+        durationSeconds: 0,
+        rating,
+        visibility,
+        featured,
+        driveFileId: generateExternalMovieFileId(),
+        driveFolderId: 'upcoming',
+        driveFolderName: 'Upcoming',
+        ...(builtExtras.links.length > 0 ? { extraLinks: builtExtras.links } : {}),
+        posterDriveFileId,
+        posterUrl,
+        fileName: 'upcoming-announcement',
+        mimeType: 'video/upcoming',
+        fileSizeBytes: 0,
+        isPublicShared: visibility === 'published',
+        isUpcoming: true,
+        ...(expectedReleaseDate ? { expectedReleaseDate } : {}),
+        tags,
+        uploadedByUid: user.uid,
+        uploadedByEmail: user.email || undefined,
+      });
+
+      setLastCompletedMovieId(newMovieId);
+      onUploadComplete(newMovieId);
+      onNotify(
+        'success',
+        `"${cleanTitle}" added to Upcoming Movies${visibility === 'published' ? ' (visible on public page).' : ' as draft.'}`
+      );
+      setSingleTitle('');
+      setSynopsis('');
+      setTagsInput('');
+      setFeatured(false);
+      setExpectedReleaseDate('');
+      setUpcomingPosterUrl('');
+      setExtraLinks([]);
+      if (upcomingPosterPreviewUrl) URL.revokeObjectURL(upcomingPosterPreviewUrl);
+      setUpcomingPosterBlob(null);
+      setUpcomingPosterPreviewUrl(null);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Unable to save upcoming movie.');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUpcoming && queue.length === 0) {
+      void publishUpcomingPosterOnly();
+      return;
+    }
     void runQueue();
   };
 
@@ -930,11 +1078,13 @@ export function UploadStudioView({
             </div>
           )}
 
-          {/* Poster preview / upload (shown for single file mode) */}
+          {/* Poster preview / upload (shown for single file mode or upcoming poster-only) */}
           {isSingleMode && (
             <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#9ea3ae]">Poster Frame</span>
+                <span className="text-xs font-medium text-[#9ea3ae]">
+                  {isUpcoming && !singleItem ? 'Upcoming Poster Image' : 'Poster Frame'}
+                </span>
                 <input
                   ref={posterInputRef}
                   type="file"
@@ -947,27 +1097,42 @@ export function UploadStudioView({
                 />
                 <button
                   type="button"
-                  disabled={isProcessing || !singleItem}
+                  disabled={isProcessing || (!singleItem && !isUpcoming)}
                   onClick={() => posterInputRef.current?.click()}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e5484d] hover:text-[#f2555a] cursor-pointer disabled:opacity-50"
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
-                  {singleItem?.posterPreviewUrl ? 'Change Poster' : 'Upload Poster'}
+                  {singleItem?.posterPreviewUrl || upcomingPosterPreviewUrl
+                    ? 'Change Poster'
+                    : 'Upload Poster'}
                 </button>
               </div>
               <div className="aspect-video w-full rounded-lg overflow-hidden bg-[#0c0d10] border border-white/[0.06] flex items-center justify-center">
-                {singleItem?.posterPreviewUrl ? (
+                {singleItem?.posterPreviewUrl || upcomingPosterPreviewUrl || (isUpcoming && upcomingPosterUrl.trim() && isValidSafePosterUrl(upcomingPosterUrl)) ? (
                   <img
-                    src={singleItem.posterPreviewUrl}
+                    src={singleItem?.posterPreviewUrl || upcomingPosterPreviewUrl || upcomingPosterUrl.trim()}
                     alt="Poster preview"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 ) : (
                   <p className="text-xs text-[#6c727f] px-4 text-center">
-                    A frame will be captured automatically when your browser can preview the video.
+                    {isUpcoming
+                      ? 'Upload a poster image (or paste a Poster URL on the right) to announce an upcoming movie without a video file yet.'
+                      : 'A frame will be captured automatically when your browser can preview the video.'}
                   </p>
                 )}
               </div>
+              {isUpcoming && !singleItem && (
+                <input
+                  type="url"
+                  disabled={isProcessing}
+                  value={upcomingPosterUrl}
+                  onChange={(e) => setUpcomingPosterUrl(e.target.value)}
+                  placeholder="Or paste Poster URL (https://…)"
+                  className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
+                />
+              )}
             </div>
           )}
         </div>
@@ -976,10 +1141,66 @@ export function UploadStudioView({
         <div className="lg:col-span-3 bg-[#14161b] border border-white/[0.08] rounded-xl p-4 sm:p-6 md:p-7 space-y-5 h-fit">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg font-semibold text-[#f4f5f7]">
-              {isSingleMode ? 'Movie Details' : 'Shared Details for Batch'}
+              {isUpcoming
+                ? 'Upcoming Movie Details'
+                : isSingleMode
+                ? 'Movie Details'
+                : 'Shared Details for Batch'}
             </h2>
             {!isSingleMode && (
               <span className="text-xs text-[#9ea3ae]">Each video uses its own file name</span>
+            )}
+          </div>
+
+          {/* Release Type Selector: Now Streaming vs Upcoming Movie */}
+          <div className="space-y-3 bg-[#0c0d10]/70 border border-white/[0.08] rounded-xl p-3.5">
+            <div className="grid grid-cols-2 gap-1.5 bg-[#14161b] p-1 rounded-lg border border-white/[0.06]">
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => setIsUpcoming(false)}
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  !isUpcoming
+                    ? 'bg-[#e5484d] text-white'
+                    : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
+                }`}
+              >
+                <Film className="w-3.5 h-3.5" />
+                Now Streaming
+              </button>
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => setIsUpcoming(true)}
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  isUpcoming
+                    ? 'bg-[#e5484d] text-white'
+                    : 'text-[#9ea3ae] hover:text-[#f4f5f7]'
+                }`}
+              >
+                <CalendarClock className="w-3.5 h-3.5" />
+                Upcoming Movie
+              </button>
+            </div>
+            {isUpcoming && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#9ea3ae] mb-1">
+                    Expected Release Date (optional)
+                  </label>
+                  <input
+                    type="date"
+                    disabled={isProcessing}
+                    value={expectedReleaseDate}
+                    onChange={(e) => setExpectedReleaseDate(e.target.value)}
+                    className="w-full bg-[#14161b] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#f4f5f7] focus:outline-none focus:border-[#e5484d] [color-scheme:dark]"
+                  />
+                </div>
+                <p className="text-[11px] text-[#9ea3ae] leading-relaxed self-end">
+                  Upload a trailer/video file <strong>or</strong> leave the queue empty and add just a
+                  poster to list this movie in <strong>Upcoming Movies</strong>.
+                </p>
+              </div>
             )}
           </div>
 
@@ -1194,6 +1415,16 @@ export function UploadStudioView({
             </div>
           </div>
 
+          {isSingleMode && (
+            <MultiLinksEditor
+              links={extraLinks}
+              onChange={setExtraLinks}
+              startServerNumber={isUpcoming && queue.length === 0 ? 1 : 2}
+              disabled={isProcessing}
+              onNotify={onNotify}
+            />
+          )}
+
           <div className="space-y-3 pt-1">
             {visibility === 'published' && (
               <label className="flex items-start gap-3 cursor-pointer select-none">
@@ -1234,18 +1465,33 @@ export function UploadStudioView({
             )}
             <button
               type="submit"
-              disabled={isProcessing || !hasPendingOrResumable || (isSingleMode && !singleTitle.trim())}
+              disabled={
+                isProcessing ||
+                (!isUpcoming && !hasPendingOrResumable) ||
+                (isUpcoming && queue.length > 0 && !hasPendingOrResumable) ||
+                (isSingleMode && !singleTitle.trim())
+              }
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-2.5 text-sm font-medium text-white bg-[#e5484d] hover:bg-[#f2555a] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isProcessing ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Uploading &amp; Publishing…
+                  {isUpcoming && queue.length === 0 ? 'Publishing Upcoming…' : 'Uploading & Publishing…'}
                 </>
               ) : (
                 <>
-                  <Upload className="w-4 h-4" />
-                  {queue.length > 1
+                  {isUpcoming ? (
+                    <CalendarClock className="w-4 h-4" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                  {isUpcoming
+                    ? queue.length > 0
+                      ? 'Upload & Publish Upcoming'
+                      : visibility === 'published'
+                      ? 'Publish Upcoming Movie'
+                      : 'Save Upcoming Draft'
+                    : queue.length > 1
                     ? `Upload & Publish All (${queue.filter((it) => it.status !== 'done').length})`
                     : visibility === 'published'
                     ? 'Upload & Publish to App'

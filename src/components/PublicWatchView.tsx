@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  CalendarClock,
   Check,
   Clock,
   ExternalLink,
@@ -9,6 +10,7 @@ import {
   Minimize,
   Pencil,
   Play,
+  Server,
   Settings2,
   Share2,
   SlidersHorizontal,
@@ -19,12 +21,18 @@ import {
   formatBytes,
   formatDuration,
   formatRelativeDate,
+  formatReleaseDate,
   getAvailableQualityTiers,
 } from '../lib/format';
 import { DriveImage } from './DriveImage';
 import { CinemaVideoPlayer } from './CinemaVideoPlayer';
 import { DriveDedicatedPlayer } from './DriveDedicatedPlayer';
-import { resolveMoviePlayback } from '../lib/watchLink';
+import {
+  isDirectVideoMime,
+  resolveLinkEntry,
+  resolveMoviePlayback,
+  type ResolvedPlayback,
+} from '../lib/watchLink';
 import {
   cycleFitMode,
   DEFAULT_SCREEN_ADJUST,
@@ -71,6 +79,7 @@ export function PublicWatchView({
   const [isStageFullscreen, setIsStageFullscreen] = useState(false);
   const [detectedDuration, setDetectedDuration] = useState<number>(0);
   const [teraboxTryEmbed, setTeraboxTryEmbed] = useState(false);
+  const [activeLinkIndex, setActiveLinkIndex] = useState(0);
 
   useEffect(() => {
     setSelectedQuality('Auto');
@@ -81,6 +90,7 @@ export function PublicWatchView({
     setAdjustOpen(false);
     setDetectedDuration(0);
     setTeraboxTryEmbed(false);
+    setActiveLinkIndex(0);
   }, [movie.id]);
 
   useEffect(() => {
@@ -102,7 +112,48 @@ export function PublicWatchView({
   const displayDuration = movie.durationSeconds > 0 ? movie.durationSeconds : detectedDuration;
 
   const qualityTiers = getAvailableQualityTiers(movie.maxQuality);
-  const playback = resolveMoviePlayback(movie);
+  const primaryPlayback = useMemo(() => resolveMoviePlayback(movie), [movie]);
+
+  const allLinks = useMemo(() => {
+    const list: {
+      id: string;
+      label: string;
+      subLabel: string;
+      playback: ResolvedPlayback;
+      isPrimary: boolean;
+    }[] = [];
+
+    if (movie.mimeType !== 'video/upcoming') {
+      list.push({
+        id: 'primary',
+        label: 'Server 1',
+        subLabel: primaryPlayback.label,
+        playback: primaryPlayback,
+        isPrimary: true,
+      });
+    }
+
+    if (Array.isArray(movie.extraLinks)) {
+      movie.extraLinks.forEach((entry, idx) => {
+        const resolved = resolveLinkEntry(entry);
+        if (!resolved) return;
+        list.push({
+          id: `extra-${idx}`,
+          label: entry.label || `Server ${list.length + 1}`,
+          subLabel: resolved.label,
+          playback: resolved,
+          isPrimary: false,
+        });
+      });
+    }
+
+    return list;
+  }, [movie.mimeType, movie.extraLinks, primaryPlayback]);
+
+  const safeLinkIdx = allLinks.length > 0 ? Math.min(activeLinkIndex, allLinks.length - 1) : 0;
+  const activeLink = allLinks[safeLinkIdx] || null;
+  const playback = activeLink ? activeLink.playback : primaryPlayback;
+
   const activeKind =
     modeOverride === 'direct'
       ? 'direct'
@@ -115,16 +166,7 @@ export function PublicWatchView({
       : playback.kind;
   const previewUrl =
     activeKind === 'direct' ? playback.originalUrl : playback.playerUrl;
-  const directMime =
-    playback.mimeType.startsWith('video/') &&
-    playback.mimeType !== 'video/external-link' &&
-    playback.mimeType !== 'video/redirect' &&
-    playback.mimeType !== 'video/google-drive' &&
-    playback.mimeType !== 'video/terabox' &&
-    playback.mimeType !== 'video/youtube' &&
-    playback.mimeType !== 'video/vimeo'
-      ? playback.mimeType
-      : 'video/mp4';
+  const directMime = isDirectVideoMime(playback.mimeType) ? playback.mimeType : 'video/mp4';
   const driveOpenUrl = playback.originalUrl;
   const teraboxHasEmbed =
     activeKind === 'terabox' && playback.playerUrl.includes('/sharing/embed');
@@ -134,8 +176,16 @@ export function PublicWatchView({
   };
   const resolvedDriveId =
     activeKind === 'drive'
-      ? extractDriveIdFromUrl(playback.playerUrl) || movie.driveFileId
+      ? playback.driveFileId || extractDriveIdFromUrl(playback.playerUrl) || movie.driveFileId
       : movie.driveFileId;
+
+  const handleSelectServer = (index: number) => {
+    if (index === safeLinkIdx) return;
+    setActiveLinkIndex(index);
+    setModeOverride('auto');
+    setTeraboxTryEmbed(false);
+    setDetectedDuration(0);
+  };
 
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}${window.location.pathname}?watch=${encodeURIComponent(
@@ -151,8 +201,12 @@ export function PublicWatchView({
     }
   };
 
+  const isUpcomingAnnouncement =
+    movie.isUpcoming && movie.mimeType === 'video/upcoming' && allLinks.length === 0;
+  const expectedReleaseLabel = formatReleaseDate(movie.expectedReleaseDate);
+
   return (
-    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 pt-5 pb-24">
+    <div className="max-w-[1600px] mx-auto px-3.5 sm:px-6 pt-5 pb-24">
       <button
         type="button"
         onClick={onBack}
@@ -165,13 +219,51 @@ export function PublicWatchView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         {/* Main Watch Column (YouTube style) */}
         <div className="lg:col-span-8 space-y-4">
-          {activeKind === 'drive' ? (
+          {movie.isUpcoming && !isUpcomingAnnouncement && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#e6a23c]/12 border border-[#e6a23c]/35 rounded-xl px-4 py-2.5 text-xs text-[#f3bd63]">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <CalendarClock className="w-4 h-4 shrink-0" />
+                Upcoming Movie{expectedReleaseLabel ? ` · Expected ${expectedReleaseLabel}` : ''}
+              </span>
+              <span className="text-[#c7cbd3]">Preview / teaser playing below</span>
+            </div>
+          )}
+
+          {isUpcomingAnnouncement ? (
+            <div className="relative w-full aspect-video max-h-[75dvh] rounded-xl overflow-hidden bg-[#0c0d10] border border-[#e6a23c]/30 shadow-2xl flex flex-col items-center justify-center p-6 text-center">
+              <DriveImage
+                driveFileId={movie.posterDriveFileId || movie.driveFileId}
+                posterUrl={movie.posterUrl}
+                alt={movie.title}
+                seed={movie.driveFileId || movie.title}
+                token={token}
+                className="absolute inset-0 w-full h-full object-cover opacity-50"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d10] via-[#0c0d10]/65 to-[#0c0d10]/40" />
+              <div className="relative z-10 max-w-md space-y-3">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/75 border border-[#e6a23c]/45 text-[#f3bd63] text-xs font-semibold uppercase tracking-wide">
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  Coming Soon
+                </span>
+                <h2 className="font-display text-xl sm:text-3xl font-bold text-[#f4f5f7] text-balance">
+                  {movie.title}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#d6d9e0]">
+                  {expectedReleaseLabel
+                    ? `Expected release: ${expectedReleaseLabel}`
+                    : 'This movie is scheduled for release soon. Star it to keep it handy!'}
+                </p>
+              </div>
+            </div>
+          ) : activeKind === 'drive' ? (
             <DriveDedicatedPlayer
+              key={resolvedDriveId}
               driveFileId={resolvedDriveId}
               title={movie.title}
               originalUrl={driveOpenUrl}
               posterUrl={movie.posterUrl || undefined}
               maxQuality={movie.maxQuality}
+              isPublicShared={activeLink?.isPrimary ? movie.isPublicShared : true}
               screenAdjust={screenAdjust}
               onScreenAdjustChange={setScreenAdjust}
               onDurationDetected={(sec) => {
@@ -358,6 +450,49 @@ export function PublicWatchView({
             </div>
           )}
 
+          {/* Multi-Link Server / Source Switcher */}
+          {allLinks.length > 1 && (
+            <div className="bg-[#14161b] border border-white/[0.08] rounded-xl p-3 sm:p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#f4f5f7]">
+                  <Server className="w-3.5 h-3.5 text-[#e5484d]" />
+                  Switch Watch Server / Link
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-[#6c727f]">
+                  {allLinks.length} links available
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {allLinks.map((linkItem, idx) => {
+                  const isActive = idx === safeLinkIdx;
+                  return (
+                    <button
+                      key={linkItem.id}
+                      type="button"
+                      onClick={() => handleSelectServer(idx)}
+                      aria-pressed={isActive}
+                      className={`inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-medium transition-colors border cursor-pointer ${
+                        isActive
+                          ? 'bg-[#e5484d] border-[#e5484d] text-white shadow-sm'
+                          : 'bg-[#0c0d10] hover:bg-[#1b1e25] border-white/10 text-[#d6d9e0]'
+                      }`}
+                    >
+                      <Play className={`w-3 h-3 shrink-0 ${isActive ? 'fill-current' : ''}`} />
+                      <span>{linkItem.label}</span>
+                      <span
+                        className={`text-[10px] font-normal ${
+                          isActive ? 'text-white/85' : 'text-[#6c727f]'
+                        }`}
+                      >
+                        {linkItem.subLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Title & Action Bar */}
           <div className="space-y-3">
             <h1 className="font-display text-xl sm:text-2xl font-bold text-[#f4f5f7] leading-snug text-balance">
@@ -381,8 +516,8 @@ export function PublicWatchView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Screen Fit cycle button (shown here for non-Drive players; Drive player has its own control bar) */}
-                {activeKind !== 'redirect' && activeKind !== 'drive' && (
+                {/* Screen Fit cycle button (shown here for non-Drive playable players; Drive player has its own control bar) */}
+                {!isUpcomingAnnouncement && activeKind !== 'redirect' && activeKind !== 'drive' && (
                   <button
                     type="button"
                     onClick={() =>
@@ -404,7 +539,7 @@ export function PublicWatchView({
                 )}
 
                 {/* Screen Fit & Picture Adjustment popover */}
-                {activeKind !== 'redirect' && activeKind !== 'drive' && (
+                {!isUpcomingAnnouncement && activeKind !== 'redirect' && activeKind !== 'drive' && (
                   <div className="relative">
                     <button
                       type="button"
@@ -431,7 +566,8 @@ export function PublicWatchView({
                 )}
 
                 {/* Fullscreen wrapper button for Embed/TeraBox players to preserve screen fit & filters */}
-                {activeKind !== 'direct' &&
+                {!isUpcomingAnnouncement &&
+                  activeKind !== 'direct' &&
                   activeKind !== 'redirect' &&
                   activeKind !== 'drive' && (
                     <button
@@ -450,35 +586,37 @@ export function PublicWatchView({
                   )}
 
                 {/* Quality Selector reflecting full-quality upload down to 360p */}
-                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#1b1e25] border border-white/[0.08] text-xs text-[#f4f5f7]">
-                  <Settings2 className="w-3.5 h-3.5 text-[#9ea3ae]" />
-                  <select
-                    value={selectedQuality}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelectedQuality(val);
-                      if (val !== 'Auto') {
-                        onNotify(
-                          'info',
-                          `Use the gear icon inside the video player to lock ${val}. Source uploaded at ${
-                            movie.maxQuality || 'full'
-                          } quality.`
-                        );
-                      }
-                    }}
-                    aria-label="Video quality preference"
-                    className="bg-transparent text-[#f4f5f7] font-medium focus:outline-none cursor-pointer"
-                  >
-                    <option value="Auto" className="bg-[#14161b]">
-                      Auto ({qualityTiers[0]}–360p)
-                    </option>
-                    {qualityTiers.map((q) => (
-                      <option key={q} value={q} className="bg-[#14161b]">
-                        {q}
+                {!isUpcomingAnnouncement && (
+                  <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#1b1e25] border border-white/[0.08] text-xs text-[#f4f5f7]">
+                    <Settings2 className="w-3.5 h-3.5 text-[#9ea3ae]" />
+                    <select
+                      value={selectedQuality}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedQuality(val);
+                        if (val !== 'Auto') {
+                          onNotify(
+                            'info',
+                            `Use the gear icon inside the video player to lock ${val}. Source uploaded at ${
+                              movie.maxQuality || 'full'
+                            } quality.`
+                          );
+                        }
+                      }}
+                      aria-label="Video quality preference"
+                      className="bg-transparent text-[#f4f5f7] font-medium focus:outline-none cursor-pointer"
+                    >
+                      <option value="Auto" className="bg-[#14161b]">
+                        Auto ({qualityTiers[0]}–360p)
                       </option>
-                    ))}
-                  </select>
-                </label>
+                      {qualityTiers.map((q) => (
+                        <option key={q} value={q} className="bg-[#14161b]">
+                          {q}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
 
                 <button
                   type="button"
@@ -507,7 +645,8 @@ export function PublicWatchView({
                   {copied ? 'Copied' : 'Share'}
                 </button>
 
-                {playback.kind !== 'drive' &&
+                {!isUpcomingAnnouncement &&
+                  playback.kind !== 'drive' &&
                   playback.kind !== 'youtube' &&
                   playback.kind !== 'vimeo' &&
                   playback.kind !== 'terabox' && (
@@ -522,7 +661,7 @@ export function PublicWatchView({
                     </button>
                   )}
 
-                {playback.kind !== 'drive' && (
+                {!isUpcomingAnnouncement && playback.kind !== 'drive' && (
                   <a
                     href={driveOpenUrl}
                     target="_blank"
@@ -584,7 +723,9 @@ export function PublicWatchView({
               }`}
             >
               {movie.synopsis ||
-                (playback.kind === 'drive'
+                (isUpcomingAnnouncement
+                  ? 'This title is coming soon to My TV Drive. Check back on the release date to stream it here.'
+                  : playback.kind === 'drive'
                   ? 'Full-quality video streamed directly from Google Drive.'
                   : `Streaming via ${playback.label} link.`)}
             </p>
@@ -600,8 +741,12 @@ export function PublicWatchView({
             )}
 
             <p className="text-xs text-[#6c727f] pt-1">
-              {playback.kind === 'drive'
-                ? `Dedicated Google Drive player: switch between Drive Adaptive (${qualityTiers[0]}–360p) and Direct Stream with Chrome-style speed/seek/brightness controls anytime.`
+              {isUpcomingAnnouncement
+                ? expectedReleaseLabel
+                  ? `Scheduled for release around ${expectedReleaseLabel}. Star this movie to find it quickly when it goes live.`
+                  : 'Scheduled for release soon. Star this movie to find it quickly when it goes live.'
+                : playback.kind === 'drive'
+                ? `Dedicated Google Drive player: Direct Player includes -10s/+10s seek, volume slider, screen fit, speed & fullscreen on all devices. Switch to Drive Adaptive (${qualityTiers[0]}–360p) anytime.`
                 : playback.kind === 'terabox'
                 ? 'Hosted on TeraBox. Use "Open & Play in TeraBox" for reliable playback, or try the embedded player option above.'
                 : `Hosted via ${playback.label}. If embedded playback is blocked by the host, use "Open Link" above to watch directly.`}
