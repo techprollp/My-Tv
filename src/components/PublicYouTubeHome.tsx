@@ -266,6 +266,7 @@ export function PublicYouTubeHome({
                       <DriveImage
                         driveFileId={movie.posterDriveFileId || movie.driveFileId}
                         posterUrl={movie.posterUrl}
+                        isPosterFile={Boolean(movie.posterDriveFileId)}
                         alt={movie.title}
                         seed={movie.driveFileId || movie.title}
                         token={token}
@@ -383,6 +384,7 @@ export function PublicYouTubeHome({
                     <DriveImage
                       driveFileId={movie.posterDriveFileId || movie.driveFileId}
                       posterUrl={movie.posterUrl}
+                      isPosterFile={Boolean(movie.posterDriveFileId)}
                       alt={movie.title}
                       seed={movie.driveFileId || movie.title}
                       token={token}

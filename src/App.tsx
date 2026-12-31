@@ -406,6 +406,7 @@ function CinemaApp() {
       driveFolderName: string;
       driveWebViewLink?: string;
       extraLinks?: MovieLinkItem[];
+      posterDriveFileId?: string;
       posterUrl?: string;
       mimeType?: string;
     }
@@ -628,6 +629,8 @@ function CinemaApp() {
             onBack={handleGoHome}
             onSelectMovie={handleSelectPublicMovie}
             onEdit={(m) => setEditingMovie(m)}
+            onRefreshMovie={refreshAll}
+            onAuthExpired={handleAuthExpired}
             onNotify={notify}
           />
         ) : (

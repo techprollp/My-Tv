@@ -27,6 +27,12 @@ import {
 import { DriveImage } from './DriveImage';
 import { CinemaVideoPlayer } from './CinemaVideoPlayer';
 import { DriveDedicatedPlayer } from './DriveDedicatedPlayer';
+import { updateMovieRecord } from '../lib/catalogApi';
+import {
+  DriveAuthError,
+  getPublicDriveThumbnailUrl,
+  setDriveFilePublicReadable,
+} from '../lib/driveApi';
 import {
   isDirectVideoMime,
   resolveLinkEntry,
@@ -54,6 +60,8 @@ interface PublicWatchViewProps {
   onBack: () => void;
   onSelectMovie: (movie: MovieRecord) => void;
   onEdit?: (movie: MovieRecord) => void;
+  onRefreshMovie?: () => Promise<void>;
+  onAuthExpired?: () => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -67,6 +75,8 @@ export function PublicWatchView({
   onBack,
   onSelectMovie,
   onEdit,
+  onRefreshMovie,
+  onAuthExpired,
   onNotify,
 }: PublicWatchViewProps) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -80,6 +90,7 @@ export function PublicWatchView({
   const [detectedDuration, setDetectedDuration] = useState<number>(0);
   const [teraboxTryEmbed, setTeraboxTryEmbed] = useState(false);
   const [activeLinkIndex, setActiveLinkIndex] = useState(0);
+  const [fixingSharing, setFixingSharing] = useState(false);
 
   useEffect(() => {
     setSelectedQuality('Auto');
@@ -234,6 +245,7 @@ export function PublicWatchView({
               <DriveImage
                 driveFileId={movie.posterDriveFileId || movie.driveFileId}
                 posterUrl={movie.posterUrl}
+                isPosterFile={Boolean(movie.posterDriveFileId)}
                 alt={movie.title}
                 seed={movie.driveFileId || movie.title}
                 token={token}
@@ -261,9 +273,47 @@ export function PublicWatchView({
               driveFileId={resolvedDriveId}
               title={movie.title}
               originalUrl={driveOpenUrl}
-              posterUrl={movie.posterUrl || undefined}
+              token={token}
+              onAuthExpired={onAuthExpired}
+              mimeType={activeLink?.isPrimary ? movie.mimeType : playback.mimeType}
+              posterUrl={
+                movie.posterUrl ||
+                (movie.posterDriveFileId
+                  ? getPublicDriveThumbnailUrl(movie.posterDriveFileId, 1280)
+                  : getPublicDriveThumbnailUrl(resolvedDriveId, 1280))
+              }
               maxQuality={movie.maxQuality}
               isPublicShared={activeLink?.isPrimary ? movie.isPublicShared : true}
+              canFixSharing={
+                canEdit && Boolean(token) && Boolean(activeLink?.isPrimary) && movie.isPublicShared === false
+              }
+              fixingSharing={fixingSharing}
+              onFixSharing={() => {
+                if (!token) return;
+                setFixingSharing(true);
+                void (async () => {
+                  try {
+                    await setDriveFilePublicReadable(token, movie.driveFileId);
+                    if (movie.posterDriveFileId) {
+                      await setDriveFilePublicReadable(token, movie.posterDriveFileId).catch(() => {});
+                    }
+                    await updateMovieRecord(movie.id, { isPublicShared: true });
+                    await onRefreshMovie?.();
+                    onNotify('success', 'Public Google Drive playback enabled for this movie.');
+                  } catch (err) {
+                    if (err instanceof DriveAuthError) {
+                      onAuthExpired?.();
+                      return;
+                    }
+                    onNotify(
+                      'error',
+                      err instanceof Error ? err.message : 'Unable to update Google Drive sharing.'
+                    );
+                  } finally {
+                    setFixingSharing(false);
+                  }
+                })();
+              }}
               screenAdjust={screenAdjust}
               onScreenAdjustChange={setScreenAdjust}
               onDurationDetected={(sec) => {
@@ -284,6 +334,7 @@ export function PublicWatchView({
                   <DriveImage
                     driveFileId={movie.posterDriveFileId || movie.driveFileId}
                     posterUrl={movie.posterUrl}
+                    isPosterFile={Boolean(movie.posterDriveFileId)}
                     alt={movie.title}
                     seed={movie.driveFileId || movie.title}
                     token={token}
@@ -354,6 +405,7 @@ export function PublicWatchView({
                     <DriveImage
                       driveFileId={movie.posterDriveFileId || movie.driveFileId}
                       posterUrl={movie.posterUrl}
+                      isPosterFile={Boolean(movie.posterDriveFileId)}
                       alt={movie.title}
                       seed={movie.driveFileId || movie.title}
                       token={token}
@@ -772,6 +824,7 @@ export function PublicWatchView({
                     <DriveImage
                       driveFileId={item.posterDriveFileId || item.driveFileId}
                       posterUrl={item.posterUrl}
+                      isPosterFile={Boolean(item.posterDriveFileId)}
                       alt={item.title}
                       seed={item.driveFileId || item.title}
                       token={token}

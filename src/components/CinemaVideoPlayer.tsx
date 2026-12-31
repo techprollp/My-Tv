@@ -39,6 +39,10 @@ interface CinemaVideoPlayerProps {
   onDurationDetected?: (seconds: number) => void;
   onSwitchToEmbed?: () => void;
   onAutoFallback?: () => void;
+  autoFallbackTimeoutMs?: number;
+  onTryDriveApi?: () => void;
+  tryDriveApiLabel?: string;
+  downloadUrl?: string;
 }
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -67,6 +71,10 @@ export function CinemaVideoPlayer({
   onDurationDetected,
   onSwitchToEmbed,
   onAutoFallback,
+  autoFallbackTimeoutMs = 14000,
+  onTryDriveApi,
+  tryDriveApiLabel = 'Play via Drive API',
+  downloadUrl,
 }: CinemaVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -120,6 +128,18 @@ export function CinemaVideoPlayer({
     setVolumeOpen(false);
     setControlsVisible(true);
   }, [src, mimeType]);
+
+  // Safety timeout: if an auto-fallback source stalls without metadata, fall back smoothly
+  useEffect(() => {
+    if (!onAutoFallback || duration > 0 || playing || errorMsg) return;
+    const timer = window.setTimeout(() => {
+      if (!fallbackFiredRef.current && videoRef.current && videoRef.current.readyState === 0) {
+        fallbackFiredRef.current = true;
+        onAutoFallback();
+      }
+    }, autoFallbackTimeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [src, onAutoFallback, autoFallbackTimeoutMs, duration, playing, errorMsg]);
 
   // Listen to fullscreen changes (standard + webkit)
   useEffect(() => {
@@ -476,6 +496,7 @@ export function CinemaVideoPlayer({
       <video
         ref={videoRef}
         key={`${src}|${safeMime || 'auto'}`}
+        src={src}
         poster={poster || undefined}
         playsInline
         preload="metadata"
@@ -528,10 +549,7 @@ export function CinemaVideoPlayer({
         }}
         style={getMediaTransformAndFilter(activeAdjust, false)}
         className={`w-full h-full ${getVideoObjectFitClass(activeAdjust.fitMode)} bg-black cursor-pointer`}
-      >
-        {safeMime && <source src={src} type={safeMime} />}
-        <source src={src} />
-      </video>
+      />
 
       {/* Double-tap seek feedback ripple */}
       {seekFlash && (
@@ -620,13 +638,26 @@ export function CinemaVideoPlayer({
             <p className="text-xs text-[#9ea3ae] leading-relaxed">{errorMsg}</p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {onTryDriveApi && (
+              <button
+                type="button"
+                onClick={onTryDriveApi}
+                className="px-4 py-2 text-xs font-semibold bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors cursor-pointer"
+              >
+                {tryDriveApiLabel}
+              </button>
+            )}
             {onSwitchToEmbed && (
               <button
                 type="button"
                 onClick={onSwitchToEmbed}
-                className="px-4 py-2 text-xs font-medium bg-[#e5484d] hover:bg-[#f2555a] text-white rounded-lg transition-colors cursor-pointer"
+                className={`px-4 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                  onTryDriveApi
+                    ? 'bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7]'
+                    : 'bg-[#e5484d] hover:bg-[#f2555a] text-white'
+                }`}
               >
-                Try Embed Player
+                Drive Adaptive
               </button>
             )}
             <button
@@ -640,6 +671,17 @@ export function CinemaVideoPlayer({
             >
               Use Browser Controls
             </button>
+            {downloadUrl && (
+              <a
+                href={downloadUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors"
+              >
+                Download
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
             {originalUrl && (
               <a
                 href={originalUrl}
@@ -647,7 +689,7 @@ export function CinemaVideoPlayer({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1b1e25] hover:bg-[#272b35] text-[#f4f5f7] rounded-lg transition-colors"
               >
-                Open Link
+                Open in Drive
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}

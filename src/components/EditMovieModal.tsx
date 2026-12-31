@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { FolderOpen, Link2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { FolderOpen, Image as ImageIcon, Link2, Loader2, Trash2, Upload, X } from 'lucide-react';
 import {
   MOVIE_GENRES,
   MOVIE_RATINGS,
@@ -11,12 +11,20 @@ import {
   type MovieVisibility,
 } from '../types';
 import { FolderPickerModal } from './FolderPickerModal';
+import { DriveImage } from './DriveImage';
 import {
   MultiLinksEditor,
   extraLinksToDraft,
   validateAndBuildExtraLinks,
   type DraftExtraLink,
 } from './MultiLinksEditor';
+import {
+  DriveAuthError,
+  evictPosterBlobCache,
+  getPublicDriveThumbnailUrl,
+  setDriveFilePublicReadable,
+  uploadPosterToDrive,
+} from '../lib/driveApi';
 import {
   isExternalLinkMovie,
   isValidSafePosterUrl,
@@ -47,6 +55,7 @@ interface EditMovieModalProps {
       driveFolderName: string;
       driveWebViewLink?: string;
       extraLinks?: MovieLinkItem[];
+      posterDriveFileId?: string;
       posterUrl?: string;
       mimeType?: string;
     }
@@ -63,6 +72,7 @@ export function EditMovieModal({
   onClose,
   onAuthExpired,
 }: EditMovieModalProps) {
+  const posterInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState('');
   const [synopsis, setSynopsis] = useState('');
   const [genre, setGenre] = useState<MovieGenre>('Drama');
@@ -80,12 +90,17 @@ export function EditMovieModal({
   const [folderName, setFolderName] = useState('My Drive');
   const [watchUrl, setWatchUrl] = useState('');
   const [posterUrl, setPosterUrl] = useState('');
+  const [posterBlob, setPosterBlob] = useState<File | null>(null);
+  const [posterPreviewUrl, setPosterPreviewUrl] = useState<string | null>(null);
+  const [posterRemoved, setPosterRemoved] = useState(false);
+  const [uploadingPoster, setUploadingPoster] = useState(false);
   const [playerMode, setPlayerMode] = useState<PlayModeOverride>('auto');
   const [extraLinks, setExtraLinks] = useState<DraftExtraLink[]>([]);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const isOnlineLink = movie ? isExternalLinkMovie(movie) : false;
+  const isBusy = saving || uploadingPoster;
 
   useEffect(() => {
     if (!movie) return;
@@ -107,6 +122,13 @@ export function EditMovieModal({
     setFolderName(movie.driveFolderName || 'My Drive');
     setWatchUrl(movie.driveWebViewLink || '');
     setPosterUrl(movie.posterUrl || '');
+    setPosterBlob(null);
+    setPosterPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setPosterRemoved(false);
+    setUploadingPoster(false);
     setExtraLinks(extraLinksToDraft(movie.extraLinks));
     if (movie.mimeType === 'video/redirect') {
       setPlayerMode('redirect');
@@ -126,9 +148,41 @@ export function EditMovieModal({
     setUrlError(null);
   }, [movie]);
 
+  useEffect(() => {
+    return () => {
+      if (posterPreviewUrl) URL.revokeObjectURL(posterPreviewUrl);
+    };
+  }, [posterPreviewUrl]);
+
   if (!movie) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handlePosterFilePicked = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setUrlError('Please select a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      setUrlError('Thumbnail image must be smaller than 12 MB.');
+      return;
+    }
+    setUrlError(null);
+    setPosterRemoved(false);
+    if (posterPreviewUrl) URL.revokeObjectURL(posterPreviewUrl);
+    setPosterBlob(file);
+    setPosterPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleClearPoster = () => {
+    if (posterPreviewUrl) URL.revokeObjectURL(posterPreviewUrl);
+    setPosterBlob(null);
+    setPosterPreviewUrl(null);
+    setPosterUrl('');
+    setPosterRemoved(true);
+    setUrlError(null);
+    if (posterInputRef.current) posterInputRef.current.value = '';
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setUrlError(null);
 
@@ -159,7 +213,7 @@ export function EditMovieModal({
       }
     }
 
-    if (posterUrl.trim() && !isValidSafePosterUrl(posterUrl)) {
+    if (!posterBlob && posterUrl.trim() && !isValidSafePosterUrl(posterUrl)) {
       setUrlError('Poster URL must start with https:// or http://.');
       return;
     }
@@ -168,6 +222,59 @@ export function EditMovieModal({
     if (!builtExtras.ok) {
       setUrlError(builtExtras.error);
       return;
+    }
+
+    let nextPosterDriveFileId: string | undefined;
+    let nextPosterUrl: string | undefined;
+
+    if (posterBlob) {
+      setUploadingPoster(true);
+      try {
+        const safeBase =
+          (title.trim() || movie.title).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 50) || 'movie';
+        const destFolder =
+          folderId && folderId !== 'online-link' && folderId !== 'terabox-link' && folderId !== 'drive-link' && folderId !== 'upcoming'
+            ? folderId
+            : 'root';
+        const uploaded = await uploadPosterToDrive(
+          token,
+          posterBlob,
+          `${safeBase}_thumbnail.${(posterBlob.name.split('.').pop() || 'jpg').toLowerCase()}`,
+          destFolder
+        );
+        nextPosterDriveFileId = uploaded.id;
+        evictPosterBlobCache(uploaded.id);
+        if (visibility === 'published') {
+          await setDriveFilePublicReadable(token, uploaded.id).catch(() => {});
+        }
+        nextPosterUrl = getPublicDriveThumbnailUrl(uploaded.id, 1280);
+      } catch (err) {
+        setUploadingPoster(false);
+        if (err instanceof DriveAuthError) {
+          onAuthExpired();
+          return;
+        }
+        setUrlError(
+          err instanceof Error
+            ? `Thumbnail upload failed: ${err.message}`
+            : 'Unable to upload thumbnail photo to Google Drive.'
+        );
+        return;
+      } finally {
+        setUploadingPoster(false);
+      }
+    } else if (posterRemoved) {
+      nextPosterDriveFileId = '';
+      nextPosterUrl = '';
+    } else {
+      const trimmedPoster = posterUrl.trim();
+      if (trimmedPoster !== (movie.posterUrl || '').trim()) {
+        nextPosterUrl = trimmedPoster;
+        // Clear old posterDriveFileId if user replaced it with a custom external image URL
+        if (trimmedPoster && !trimmedPoster.includes('drive.google.com/thumbnail')) {
+          nextPosterDriveFileId = '';
+        }
+      }
     }
 
     const tags = tagsInput
@@ -197,7 +304,8 @@ export function EditMovieModal({
       driveFolderName: folderName,
       extraLinks: builtExtras.links,
       ...(validatedWatchLink !== undefined ? { driveWebViewLink: validatedWatchLink } : {}),
-      ...(posterUrl.trim() ? { posterUrl: posterUrl.trim() } : {}),
+      ...(nextPosterDriveFileId !== undefined ? { posterDriveFileId: nextPosterDriveFileId } : {}),
+      ...(nextPosterUrl !== undefined ? { posterUrl: nextPosterUrl } : {}),
       ...(nextMimeType !== undefined ? { mimeType: nextMimeType } : {}),
     });
   };
@@ -220,8 +328,8 @@ export function EditMovieModal({
             <button
               type="button"
               onClick={onClose}
-              disabled={saving}
-              className="text-[#9ea3ae] hover:text-[#f4f5f7] p-1 cursor-pointer"
+              disabled={isBusy}
+              className="text-[#9ea3ae] hover:text-[#f4f5f7] p-1 cursor-pointer disabled:opacity-40"
               aria-label="Close"
             >
               <X className="w-5 h-5" />
@@ -394,21 +502,6 @@ export function EditMovieModal({
                     <option value="redirect">Redirect to Original Page &amp; Player</option>
                   </select>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9ea3ae] mb-1.5">
-                    Poster Thumbnail URL (optional)
-                  </label>
-                  <input
-                    type="url"
-                    value={posterUrl}
-                    onChange={(e) => {
-                      setPosterUrl(e.target.value);
-                      setUrlError(null);
-                    }}
-                    placeholder="https://example.com/poster.jpg"
-                    className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d]"
-                  />
-                </div>
                 {urlError && <p className="text-xs text-[#ffd5d6]">{urlError}</p>}
               </div>
             ) : (
@@ -421,7 +514,8 @@ export function EditMovieModal({
                   <button
                     type="button"
                     onClick={() => setPickerOpen(true)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e5484d] hover:text-[#f2555a] whitespace-nowrap shrink-0 cursor-pointer"
+                    disabled={isBusy}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e5484d] hover:text-[#f2555a] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     <FolderOpen className="w-4 h-4" />
                     Move Folder
@@ -430,6 +524,117 @@ export function EditMovieModal({
               </div>
             )}
 
+            {/* Thumbnail / Poster Photo Editor (works for BOTH Direct Drive and Online Link movies) */}
+            <div className="space-y-3 bg-[#0c0d10]/70 border border-white/[0.08] rounded-xl p-3.5 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#f4f5f7] flex items-center gap-1.5">
+                  <ImageIcon className="w-3.5 h-3.5 text-[#e5484d]" />
+                  Thumbnail / Poster Photo
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={posterInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handlePosterFilePicked(file);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => posterInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 text-xs font-medium bg-[#e5484d]/15 hover:bg-[#e5484d]/25 border border-[#e5484d]/40 text-[#ffd5d6] rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {posterBlob || movie.posterDriveFileId || posterUrl.trim()
+                      ? 'Change Photo'
+                      : 'Upload Photo'}
+                  </button>
+                  {(posterPreviewUrl || posterUrl.trim() || (!posterRemoved && movie.posterDriveFileId)) && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={handleClearPoster}
+                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1.5 text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] text-[#9ea3ae] hover:text-[#f4f5f7] rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                      title="Remove custom thumbnail"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 items-start">
+                <div className="w-full sm:w-44 aspect-video rounded-lg overflow-hidden bg-[#14161b] border border-white/10 shrink-0 flex items-center justify-center">
+                  {posterPreviewUrl ? (
+                    <img
+                      src={posterPreviewUrl}
+                      alt="New thumbnail preview"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : posterUrl.trim() && isValidSafePosterUrl(posterUrl) ? (
+                    <img
+                      src={posterUrl.trim()}
+                      alt="Thumbnail preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : !posterRemoved && movie.posterDriveFileId ? (
+                    <DriveImage
+                      driveFileId={movie.posterDriveFileId}
+                      isPosterFile
+                      alt={movie.title}
+                      seed={movie.driveFileId || movie.title}
+                      token={token}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : !posterRemoved && !isOnlineLink ? (
+                    <DriveImage
+                      driveFileId={movie.driveFileId}
+                      isPosterFile={false}
+                      alt={movie.title}
+                      seed={movie.driveFileId || movie.title}
+                      token={token}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-1 text-[#6c727f] text-[11px] px-3 text-center">
+                      <ImageIcon className="w-5 h-5" />
+                      No custom thumbnail
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex-1 w-full space-y-2">
+                  <input
+                    type="url"
+                    disabled={isBusy}
+                    value={posterUrl}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setPosterUrl(next);
+                      if (posterPreviewUrl) URL.revokeObjectURL(posterPreviewUrl);
+                      setPosterBlob(null);
+                      setPosterPreviewUrl(null);
+                      setPosterRemoved(false);
+                      setUrlError(null);
+                    }}
+                    placeholder="Or paste Thumbnail Image URL (https://example.com/poster.jpg)"
+                    className="w-full bg-[#0c0d10] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#f4f5f7] placeholder:text-[#6c727f] focus:outline-none focus:border-[#e5484d] disabled:opacity-50"
+                  />
+                  <p className="text-[11px] text-[#9ea3ae] leading-relaxed">
+                    {posterBlob
+                      ? `Selected "${posterBlob.name}" — it will upload to Google Drive and update this movie's thumbnail when you click Save Changes.`
+                      : 'Upload a JPG/PNG/WebP photo directly from your device to Google Drive, or paste an image link above.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <MultiLinksEditor
               links={extraLinks}
               onChange={(next) => {
@@ -437,7 +642,7 @@ export function EditMovieModal({
                 setUrlError(null);
               }}
               startServerNumber={movie.mimeType === 'video/upcoming' ? 1 : 2}
-              disabled={saving}
+              disabled={isBusy}
             />
             {urlError && !isOnlineLink && <p className="text-xs text-[#ffd5d6]">{urlError}</p>}
 
@@ -495,17 +700,18 @@ export function EditMovieModal({
             <button
               type="button"
               onClick={onClose}
-              disabled={saving}
-              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              disabled={isBusy}
+              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-4 py-2 text-sm font-medium text-[#f4f5f7] bg-white/[0.06] hover:bg-white/[0.11] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="w-full sm:w-auto min-h-[42px] sm:min-h-0 px-5 py-2 text-sm font-medium text-white bg-[#e5484d] hover:bg-[#f2555a] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+              disabled={isBusy}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[42px] sm:min-h-0 px-5 py-2 text-sm font-medium text-white bg-[#e5484d] hover:bg-[#f2555a] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
-              {saving ? 'Saving…' : 'Save Changes'}
+              {isBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+              {uploadingPoster ? 'Uploading Photo…' : saving ? 'Saving…' : 'Save Changes'}
             </button>
           </div>
         </form>

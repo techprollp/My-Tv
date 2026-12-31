@@ -158,6 +158,7 @@ export function LibraryView({
             <DriveImage
               driveFileId={featuredMovie.posterDriveFileId}
               posterUrl={featuredMovie.posterUrl}
+              isPosterFile={Boolean(featuredMovie.posterDriveFileId)}
               alt={featuredMovie.title}
               seed={featuredMovie.driveFileId || featuredMovie.title}
               token={token}

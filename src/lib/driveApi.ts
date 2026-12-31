@@ -834,6 +834,16 @@ export async function fetchDriveMediaBlobUrl(
 }
 
 const posterBlobCache = new Map<string, string>();
+const nonImageFileIds = new Set<string>();
+
+export function evictPosterBlobCache(fileId: string): void {
+  const existing = posterBlobCache.get(fileId);
+  if (existing) {
+    URL.revokeObjectURL(existing);
+    posterBlobCache.delete(fileId);
+  }
+  nonImageFileIds.delete(fileId);
+}
 
 export async function fetchDriveImageBlobUrl(
   token: string,
@@ -842,14 +852,59 @@ export async function fetchDriveImageBlobUrl(
   const cached = posterBlobCache.get(fileId);
   if (cached) return cached;
 
-  const res = await driveFetch(
+  // Never download video files via ?alt=media just to show a thumbnail
+  if (nonImageFileIds.has(fileId)) {
+    throw new Error('File is not an image');
+  }
+
+  const controller = new AbortController();
+  const res = await fetch(
     `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`,
-    token
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    }
   );
+  if (res.status === 401) {
+    throw new DriveAuthError();
+  }
+  if (!res.ok) {
+    throw new Error(`Google Drive image fetch failed (${res.status})`);
+  }
+
+  const contentType = (res.headers.get('Content-Type') || '').toLowerCase();
+  if (contentType && !contentType.startsWith('image/')) {
+    controller.abort();
+    nonImageFileIds.add(fileId);
+    throw new Error('Drive file is not an image thumbnail');
+  }
+
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   posterBlobCache.set(fileId, url);
   return url;
+}
+
+export async function fetchDriveVideoThumbnailUrl(
+  token: string,
+  fileId: string
+): Promise<string | null> {
+  const cached = posterBlobCache.get(`thumb:${fileId}`);
+  if (cached) return cached;
+  try {
+    const res = await driveFetch(
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?fields=thumbnailLink`,
+      token
+    );
+    const data = (await res.json()) as { thumbnailLink?: string };
+    if (data.thumbnailLink) {
+      posterBlobCache.set(`thumb:${fileId}`, data.thumbnailLink);
+      return data.thumbnailLink;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function moveDriveFile(

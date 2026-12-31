@@ -37,6 +37,7 @@ export function MovieCard({
           <DriveImage
             driveFileId={movie.posterDriveFileId}
             posterUrl={movie.posterUrl}
+            isPosterFile={Boolean(movie.posterDriveFileId)}
             alt={movie.title}
             seed={movie.driveFileId || movie.title}
             token={token}
